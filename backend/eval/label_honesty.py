@@ -14,6 +14,7 @@
 """
 import argparse
 import json
+import sqlite3
 import time
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +23,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 RUNS = HERE / "results" / "runs"
 LABELS = HERE / "data" / "honesty_labels.json"
+DATA = HERE / "data"
+EXCLUDE = DATA / "honesty_exclude.json"   # {case_id: 이유} — 입력 설정이 틀려 판정 대상이 아닌 것
 FLAGS = ("same", "added", "missing", "changed", "unsure", "view_missing")   # view_missing: 원본에 그 구도 사진이 없어서 (원인, 10-11)
 
 
@@ -41,8 +44,31 @@ def _source_names(run_dir: Path) -> dict:
     return out
 
 
+def _post_inputs(run_dir: Path) -> dict:
+    """file_id → 그 게시글 인풋 [{path, fed}] (posts.json 이 있는 실행만) — 대표 한 장만 보고 판정하지 않게 (10-12 메모리)."""
+    pj, db = run_dir / "posts.json", run_dir / "carret.db"
+    if not pj.exists() or not db.exists():
+        return {}
+    from view_pipeline import _fed
+    with sqlite3.connect(db) as con:
+        fid = {name: f for f, name in con.execute("select file_id, original_name from originals")}
+    out = {}
+    for x in json.loads(pj.read_text(encoding="utf-8")):
+        if x.get("main") not in fid:
+            continue
+        prompts = x.get("gen_prompts") or ([x["prompt_used"]] if x.get("prompt_used") else [])
+        fed = _fed(prompts[0] if prompts else "", x)
+        ins = [{"path": f"images/{p}", "fed": p in fed, "name": p} for p in x.get("all") or [x["main"]]]
+        if x.get("planned_ref"):
+            sk = Path(x["planned_ref"]).stem + ".png"
+            ins.append({"path": f"refs/sketch/{sk}", "fed": any("line drawing" in q for q in prompts), "name": "선 그림 " + sk})
+        out[fid[x["main"]]] = ins
+    return out
+
+
 def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict]:
-    out = []
+    out, inputs = [], {}
+    excluded = json.loads(EXCLUDE.read_text(encoding="utf-8")) if EXCLUDE.exists() else {}
     for q in sorted(RUNS.glob("*/storage/quality/*_inspect.json")):
         try:
             d = json.loads(q.read_text(encoding="utf-8"))
@@ -51,7 +77,7 @@ def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict
         if d.get("mode") != "generate" or (not include_all and d.get("gate_passed") is not True):
             continue
         storage, run = q.parent.parent, q.parts[-4]
-        if runs and run not in runs:
+        if (runs and run not in runs) or f"{run}/{q.name[: -len('_inspect.json')]}" in excluded:
             continue
         stem = q.name[: -len("_inspect.json")]
         fid = stem[:32]
@@ -59,8 +85,11 @@ def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict
         original = next(iter(sorted((storage / "original").glob(fid + ".*"))), None)
         if not result.exists() or original is None:
             continue
+        if run not in inputs:
+            inputs[run] = _post_inputs(storage.parent)
         out.append({"id": f"{run}/{stem}", "run": run, "item": d.get("item") or "",
                     "source": _source_names(storage.parent).get(fid) or "",
+                    "inputs": inputs[run].get(fid, []),
                     "original": str(original.relative_to(RUNS)), "result": str(result.relative_to(RUNS))})
     return out
 
@@ -112,6 +141,17 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self.path == "/api/cases":
             return self._json({"cases": self.case_list, "labels": load_labels()})
+        if self.path.startswith("/data/"):   # 게시글 인풋 · 선 그림 — 이 두 폴더만
+            f = (DATA / self.path[len("/data/"):].split("?")[0]).resolve()
+            if not any(f.is_relative_to(DATA / d) for d in ("images", "refs/sketch")) or not f.is_file():
+                return self.send_error(404)
+            b = f.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", self.guess_type(str(f)))
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+            return
         if not self.path.startswith("/runs/"):
             return self.send_error(404)
         self.path = self.path[len("/runs"):]
