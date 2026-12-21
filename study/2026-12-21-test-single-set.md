@@ -71,7 +71,8 @@
 - 애매(`ambiguous`): `laptop_omen`(첫 사진을 inside_view 로 봄), `switch_animal` · `switch_neon`(구성품 많음 — 물건 하나로 볼지)
 - 같은 사진: `coat_time` 7 · 8 · 9 · 10 = 1 · 3 · 2 · 4 (`dup_of`, 사용자 확인). 원래 12장 (`post_total`)
 - 결과 공개 금지: `phone_iphonex` 8번(매장 주소 · 전화번호), `watch_alba` 5 · 6번(배경에 다른 사람 문서),
-  `bike_raywing` 4번(차 번호판). 두 번째 사진부터라 `private` 태그를 못 달아 note 에 적음
+  `bike_raywing` 4번(차 번호판). → 12-21 사진마다 `edge_tags` 에 `private` 를 달았다. 공개용 결과 페이지는
+  `view_pipeline.py --public` (이 사진은 복사하지 않고 "공개 금지" 자리만)
 - 저작권: 음반 2개는 앨범 아트 · 인물 사진 — 공개할 때 빼거나 작게
 
 사진은 git 밖 (`eval/data/images/`). PC 에 받아 두고 `archive.py push` 로 S3 에.
@@ -82,7 +83,7 @@
 2. **실행** — `run_posts.py --posts <24개> --run-id test24-<날짜>` (지금 기본값: multi_view · style_ref).
    유료(Gemini + fal) — 돌리기 전에 장수 · 예상 비용 확인. API 키가 있는 PC 나 RunPod 에서
 3. **채점** — `label_honesty.py` 로 생성본마다 같음 · 추가 · 누락 · 변형. 경로(생성 / 배경 교체)와 같이 본다
-4. **보고** — 통과율 · 경로 분포 · 실패 유형 + §3 "볼 점" 사례별로 성공 · 실패 사진. README 와 포트폴리오에
+4. **보고** — 게시글 단위로 센다 (사진 수가 1~10장으로 달라 사진 단위면 코트 쪽으로 쏠림). 통과율 · 경로 분포 · 실패 유형 + §3 "볼 점" 사례별로 성공 · 실패 사진. README 와 포트폴리오에
 5. **다음 묶음** (필요하면)
    - 세트: 게임 타이틀 · 보드게임 · 굿즈 · 레고 · 콘솔 — 종류마다 2 (콘솔 2개는 모음)
    - 하자 세트: "사용감 · 하자 · 생활기스" 검색어로 노려 모음, 종류당 1 — test 와 섞지 않고 따로 보고.
