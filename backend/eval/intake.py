@@ -44,8 +44,11 @@ LABELS_CSV = INBOX / "labels.csv"
 
 # 층 코드 → (test 목표, dev 목표). COLLECT.md 의 표와 같게
 # 10-04: light · heavy → wear (하자 수준 대신 "흔적이 있나"로 보기로 해서 둘을 나눌 이유가 없다)
-STRATA = {"none": (25, 5), "wear": (35, 8), "dense": (10, 3),
-          "doc": (15, 4), "inside": (8, 2), "edge": (7, 3)}
+# 12-21: 정답(선 그림)이 있는 물건 하나짜리 12종 × 게시글 2개 = test 24 (dev 0). 층 = 첫 사진의 물건 종류.
+#        상태(하자 · 글자)는 층이 아니라 라벨. 여러 개를 배치하는 정답(게임 타이틀 · 보드게임 · 굿즈 · 레고 · 콘솔)은 다음 '세트' 묶음
+#        옛 층(none · wear · dense · doc · inside · edge, test 100 · dev 25)은 COLLECT.md 의 기록으로만 남는다
+STRATA = {"shoes": (2, 0), "phone": (2, 0), "coat": (2, 0), "top": (2, 0), "watch": (2, 0), "headphones": (2, 0),
+          "laptop": (2, 0), "book": (2, 0), "album": (2, 0), "switch": (2, 0), "doll": (2, 0), "bike": (2, 0)}
 POST_MAX = 10        # 게시글 하나에서 받는 사진 수 상한 — 넘으면 앞에서부터 이만큼만 옮기고 원래 장수는 post_total 에
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 IGNORED_INBOX = {"urls.txt", "labels.csv"}
