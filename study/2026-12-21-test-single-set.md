@@ -72,7 +72,7 @@
 - 같은 사진: `coat_time` 7 · 8 · 9 · 10 = 1 · 3 · 2 · 4 (`dup_of`, 사용자 확인). 원래 12장 (`post_total`)
 - 결과 공개 금지: `phone_iphonex` 8번(매장 주소 · 전화번호), `watch_alba` 5 · 6번(배경에 다른 사람 문서),
   `bike_raywing` 4번(차 번호판). → 12-21 사진마다 `edge_tags` 에 `private` 를 달았다. 공개용 결과 페이지는
-  `view_pipeline.py --public` (이 사진은 복사하지 않고 "공개 금지" 자리만)
+  `view_pipeline.py --public` (이 사진이 든 게시글은 생성 결과 · 읽은 글자까지 통째로 빼고, `_pipe_public` 에 따로 만든다)
 - 저작권: 음반 2개는 앨범 아트 · 인물 사진 — 공개할 때 빼거나 작게
 
 사진은 git 밖 (`eval/data/images/`). PC 에 받아 두고 `archive.py push` 로 S3 에.
@@ -89,3 +89,13 @@
    - 하자 세트: "사용감 · 하자 · 생활기스" 검색어로 노려 모음, 종류당 1 — test 와 섞지 않고 따로 보고.
      "하자를 지우지 않는다"가 Carret 의 핵심이라 포트폴리오에서 가장 보여 줄 만한 부분
 6. 그 다음 RunPod 배포 → 프로젝트 마무리
+
+## 6. 12-21 정리 (리뷰 뒤)
+
+- 라벨 애매 3개 사용자 결정: `laptop_omen` 은 inside_view 그대로 (정답 각도 사진을 앱이 고르는지 보는 사례),
+  `switch_animal` · `switch_neon` 은 본체 하나로 (10-11 대표사진 규칙). 라벨 확정(`merge --by`)은 사람이 전체를 본 뒤
+- 공개 금지 4장 `private` 태그 + `view_pipeline.py --public` — 처음엔 사진만 가렸는데 리뷰에서 생성 결과 · 비교표 ·
+  VLM 출력 글자로 새는 길이 나와 게시글 단위로 뺌
+- 보고는 게시글 단위 — `run_posts.py` 가 게시글마다 결과를 내서 사진 수(1~10장) 차이는 통과율에 안 섞인다
+- 사진 119장은 S3 에 아직 없다 — 받아 둔 PC 에서 `archive.py build && push` 가 먼저
+- PR base 충돌: `feat/honesty-labels` 의 미커밋 dev 게시글(11-02)을 커밋하고 그 위로 rebase, 양쪽 행 다 살림
