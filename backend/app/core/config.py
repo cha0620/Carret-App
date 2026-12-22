@@ -55,6 +55,9 @@ class Settings(BaseSettings):              # ⭐ 대문자 클래스
     # 10-05 실험: 같은 물건의 다른 각도 사진(최대 2장)을 생성 · 없던 글자 검사에 같이 넣는다 (flux-2 edit 는 4장까지).
     # 결과 각도는 첫 장(주 사진)을 따른다. 물건이 섞이거나 둘이 될 수 있어 기본 꺼짐
     multi_view: bool = False
+    # 12-22: 판매글 화면(/api/sell)에서 올린 사진을 VLM 이 읽어 장부를 채운다 — 사진마다 유료 1회라 기본 꺼짐.
+    # 꺼져 있거나 실패하면 판매자가 직접 [이 사진 맞아요] 로 확인한다
+    sell_read: bool = False
     # 배경 교체 모드의 물건 오리기: "fal"(BiRefNet, 기본) | "local"(rembg)
     cutout_backend: str = "fal"
     # (ocr_guard — VLM 으로 결과 글자를 다시 읽어 비교하던 hard 가드 — 는 09-27 에 없앴다: 폰 사진 6장에서

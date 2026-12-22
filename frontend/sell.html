@@ -14,14 +14,14 @@
 <main class="sell">
   <header class="app-header">
     <h1>Carret 🥕</h1>
-    <p class="subtitle">필요한 것을 하나씩 물어보고, 확인된 것만으로 판매글을 써요 · 스마트폰</p>
+    <p class="subtitle">필요한 것을 하나씩 물어보고, 확인된 것만으로 판매글을 써요</p>
   </header>
 
   <div class="sell-grid">
     <section class="chat card" aria-label="대화">
       <div id="log" class="log" aria-live="polite"></div>
       <div id="controls" class="controls"></div>
-      <p class="demo-note">데모: 사진 내용은 아직 자동으로 확인하지 않아요. 올린 사진은 직접 보고 [이 사진 맞아요]를 눌러 주세요.</p>
+      <p id="note" class="demo-note"></p>
     </section>
 
     <aside class="post card" aria-label="판매글">
@@ -31,11 +31,13 @@
       </div>
       <div class="bar"><div id="bar-fill"></div></div>
       <div id="cover" class="cover"></div>
+      <div id="cover-img" class="cover-img"></div>
+      <div id="refs" class="refs"></div>
       <div id="photos" class="photos"></div>
       <ul id="lines" class="lines"></ul>
       <details class="slots-box" open>
         <summary>필요한 것</summary>
-        <ul id="slots" class="slots"></ul>
+        <div id="slots"></div>
       </details>
       <button id="restart" class="btn btn-ghost" type="button">처음부터</button>
     </aside>

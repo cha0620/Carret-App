@@ -380,6 +380,39 @@ def test_photo_review_without_photos_raises(monkeypatch):
         detector.photo_review([b"a"])
 
 
+# ── sell_read (12-22) ──
+SELL_ARGS = ("스마트폰", [{"key": "comp:앞면", "label": "앞면", "group": "composition"}, {"key": "face:side", "label": "옆면", "group": "defect"}],
+             [{"key": "denied", "where": "화면", "what": "금"}], [{"key": "battery", "label": "배터리", "options": ["좋음"]}])
+
+
+def test_sell_read_maps_ids_back_and_drops_unknown(monkeypatch):
+    import json as _json
+    import app.services.ai.detector as detector
+    body = {"photos": [
+        {"index": 1, "fits": [{"slot": "S2", "ok": False, "reason": "흐려요."}, {"slot": "S9", "ok": True}],
+         "defects": [{"same": "D1", "where": "화면", "what": "금", "close": True}, "x"], "facts": [{"fact": "F1", "value": 76}, {"fact": "F7", "value": "a"}]},
+        {"index": 0, "fits": [], "defects": [], "facts": []}]}
+    fake, _ = _make_fake_get_client(_json.dumps(body))
+    monkeypatch.setattr(detector, "get_client", fake)
+    first, second = detector.sell_read([b"a", b"b"], *SELL_ARGS, sketch=b"s")
+    assert first == {"fits": [], "defects": [], "facts": []}
+    assert second == {"fits": [{"slot": "face:side", "ok": False, "reason": "흐려요"}],
+                      "defects": [{"same": "denied", "where": "화면", "what": "금", "major": False, "close": True}],
+                      "facts": [{"key": "battery", "value": "76", "warning": ""}]}
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"photos": []}', '{"photos": [{"index": 0}]}',
+                                  '{"photos": [{"index": 0}, {"index": 1}]}',
+                                  '{"photos": [{"index": 0, "fits": [{"slot": "S1", "ok": "yes"}], "defects": [], "facts": []}, {"index": 1, "fits": [], "defects": [], "facts": []}]}'])
+def test_sell_read_broken_or_partial_raises(monkeypatch, text):
+    """한 장이라도 답이 없으면 실패로 — "안 보인다" 로 오해해 다시 찍으라고 하지 않게."""
+    import app.services.ai.detector as detector
+    fake, _ = _make_fake_get_client(text)
+    monkeypatch.setattr(detector, "get_client", fake)
+    with pytest.raises(ValueError):
+        detector.sell_read([b"a", b"b"], *SELL_ARGS)
+
+
 # ── composition_check (10-11) ──
 def test_composition_check_parses_and_requires_ok(monkeypatch):
     """모델이 정답 구도로 못 만든다고 하면 어느 방면이 필요한지 — ok 가 bool 이 아니면 예외."""

@@ -138,6 +138,18 @@ def photo_review_prompt(n: int, with_answer: bool, ref: dict | None = None) -> s
         needs=("\n" + text + "\n(judge base, with and missing against the ANSWER above)\n") if text else "")
 
 
+def sell_read_prompt(n: int, kind: str, slots: list[str], defects: list[str], facts: list[str], with_sketch: bool) -> str:
+    """판매글 장부 채우기 (12-22) — 사진마다 어느 칸을 채우나 · 의심되는 하자 · 읽히는 사실을 한 호출로."""
+    def rows(prefix, xs):
+        return "\n".join(f"- {prefix}{i}: {x}" for i, x in enumerate(xs, 1)) or "(none)"
+    return get_prompt_text(
+        "sell_read", fallback=frag("sell_read"), n_last=str(n - 1), kind=kind,
+        slots=rows("S", slots), defects=rows("D", defects), facts=rows("F", facts),
+        sketch_note=("\nThe LAST image is a LINE DRAWING of the listing photo that will be made. For slots marked [drawing], "
+                     "the drawing decides which part and side must be visible — it is a different product, so never judge "
+                     "its look." if with_sketch else ""))
+
+
 def composition_check_prompt(n: int) -> str:
     """정답 구도로 만들 수 있나 — 판매자 사진 + 정답 사진을 모델이 직접 본다 (10-11 사용자: 각도를 규칙으로 정하지 말고 모델에게)."""
     return get_prompt_text("composition_check", fallback=frag("composition_check"), n_last=str(n - 1))

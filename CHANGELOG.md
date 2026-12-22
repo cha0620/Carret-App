@@ -5,7 +5,10 @@
 ## 2026-12-22
 
 - **방향**: 판매글이 완성될 때까지 필요한 사진과 정보를 하나씩 요청하는 쪽으로 ([`docs/sell-assistant.ko.md`](docs/sell-assistant.ko.md)). 판매용 이미지와 신뢰용 자료를 나눈다
-- **판매글 장부** (`app/services/sell_ledger.py`): 스마트폰의 필수 칸 · 다음에 물을 것 하나 · 완성 판단 · 근거가 붙은 문장. 모델 호출 없음, 아직 화면 · API 에 잇지 않았다
+- **판매글 장부** (`app/services/sell_ledger.py` · 표는 `sell_specs.py`): 물건 12종, 구도용 · 하자용 사진과 사실 · 다음에 물을 것 하나 · 완성 판단 · 근거가 붙은 문장
+- **판매글 화면** (`sell.html` · `/api/sell`): 채팅 + 옆에 판매글, 물건 JSON 에 저장해 이어서 하기, 다 모이면 대표사진 버튼
+- **판매글 사진 읽기** (`detector.sell_read`, `SELL_READ` 기본 꺼짐 · 유료): 칸 · 의심되는 하자 · 읽히는 값을 한 번에 제안
+- **eval**: 빠진 사진을 맞게 요청하나 (`sell_ask.py`, dev 13개: 빠진 것 요청 38/39 · 있는데 또 요청 2/35)
 - **eval**: 물건 하나 test 24 (12종 × 2) · 단순 생성 대 Carret 비교 도구(`run_compare.py`, 아직 유료 실행 안 함) · 방식을 숨기는 채점(`label_honesty.py --blind`)
 
 ## 2026-10-11

@@ -1,0 +1,84 @@
+{
+ "none_airmax": {"split": "dev", "kind": "headphones", "by": "claude-draft", "defects": [], "photos": {
+   "none_airmax_p01.webp": {"slots": ["comp:이어컵 바깥면", "comp:헤드밴드 전체"]},
+   "none_airmax_p02.webp": {"slots": ["comp:헤드밴드 전체"], "unsure": ["face:hinge"]},
+   "none_airmax_p03.webp": {"slots": ["face:pads"]},
+   "none_airmax_p04.webp": {"slots": [], "unsure": ["comp:헤드밴드 전체", "face:hinge"]}}},
+ "none_dunk": {"split": "dev", "kind": "shoes", "by": "claude-draft", "defects": [], "photos": {
+   "none_dunk_p01.webp": {"slots": ["comp:두 짝 모두", "comp:끈과 발목 부분"], "unsure": ["comp:앞코와 바깥쪽 옆면 (로고)", "face:inside"]}}},
+ "none_shoes": {"split": "dev", "kind": "shoes", "by": "claude-draft", "defects": [], "photos": {
+   "none_shoes_p01.webp": {"slots": ["comp:두 짝 모두", "comp:끈과 발목 부분"]},
+   "none_shoes_p02.webp": {"slots": ["comp:앞코와 바깥쪽 옆면 (로고)", "comp:끈과 발목 부분"], "unsure": ["comp:두 짝 모두"]},
+   "none_shoes_p03.webp": {"slots": ["face:heel"], "unsure": ["comp:두 짝 모두"]},
+   "none_shoes_p04.webp": {"slots": [], "unsure": ["comp:앞코와 바깥쪽 옆면 (로고)", "comp:끈과 발목 부분"]}}},
+ "none_bcle": {"split": "dev", "kind": "bike", "by": "claude-draft", "defects": [], "photos": {
+   "none_bcle_p01.webp": {"slots": ["comp:안장", "face:other_side"], "unsure": ["comp:핸들 모양"]},
+   "none_bcle_p02.webp": {"slots": []},
+   "none_bcle_p03.webp": {"slots": ["comp:핸들 모양"]},
+   "none_bcle_p04.webp": {"slots": [], "unsure": ["face:drivetrain"]},
+   "none_bcle_p05.webp": {"slots": [], "unsure": ["face:drivetrain"]},
+   "none_bcle_p06.webp": {"slots": []}}},
+ "none_bcle2": {"split": "dev", "kind": "bike", "by": "claude-draft", "defects": [], "photos": {
+   "none_bcle2_p01.webp": {"slots": ["comp:체인 쪽 옆면 전체 (두 바퀴 · 체인 · 기어)", "comp:핸들 모양", "comp:안장"]},
+   "none_bcle2_p02.webp": {"slots": []},
+   "none_bcle2_p03.webp": {"slots": ["face:drivetrain"]},
+   "none_bcle2_p04.webp": {"slots": []},
+   "none_bcle2_p05.webp": {"slots": ["face:drivetrain"]},
+   "none_bcle2_p06.webp": {"slots": [], "unsure": ["comp:핸들 모양"]},
+   "none_bcle2_p07.webp": {"slots": ["comp:핸들 모양", "comp:안장", "face:other_side"]},
+   "none_bcle2_p08.webp": {"slots": []},
+   "none_bcle2_p09.webp": {"slots": []},
+   "none_bcle2_p10.webp": {"slots": [], "unsure": ["comp:핸들 모양"]}}},
+ "none_coat": {"split": "dev", "kind": "coat", "by": "claude-draft", "defects": [], "photos": {
+   "none_coat_p01.webp": {"slots": [], "unsure": ["comp:코트 앞판 전체 (목부터 밑단까지)"]},
+   "none_coat_p02.webp": {"slots": [], "unsure": ["face:back"]},
+   "none_coat_p03.webp": {"slots": [], "unsure": ["face:cuffs"]},
+   "none_coat_p04.webp": {"slots": ["face:cuffs"]},
+   "none_coat_p05.webp": {"slots": ["face:care"]},
+   "none_coat_p06.webp": {"slots": ["face:back"]},
+   "none_coat_p07.webp": {"slots": ["comp:코트 앞판 전체 (목부터 밑단까지)"], "unsure": ["face:cuffs"]}}},
+ "none_shirt": {"split": "dev", "kind": "top", "by": "claude-draft", "defects": [], "photos": {
+   "none_shirt_p01.webp": {"slots": ["comp:상의 앞판 전체 (깃 · 단추줄 · 밑단, 펼친 모습)", "comp:양쪽 소매"]},
+   "none_shirt_p02.webp": {"slots": [], "unsure": ["face:cuffs"]},
+   "none_shirt_p03.webp": {"slots": ["face:care"]}}},
+ "none_fold": {"split": "dev", "kind": "phone", "by": "claude-draft", "defects": [], "photos": {
+   "none_fold_p01.webp": {"slots": ["comp:휴대폰 앞면 (화면)", "face:screen"]},
+   "none_fold_p02.webp": {"slots": []},
+   "none_fold_p03.webp": {"slots": ["face:side"]},
+   "none_fold_p04.webp": {"slots": ["face:side"]},
+   "none_fold_p05.webp": {"slots": ["face:side"]},
+   "none_fold_p06.webp": {"slots": ["face:side"]},
+   "none_fold_p07.webp": {"slots": ["comp:휴대폰 뒷면 (카메라)"]},
+   "none_fold_p08.webp": {"slots": ["face:screen"], "unsure": ["comp:휴대폰 앞면 (화면)"]},
+   "none_fold_p09.webp": {"slots": [], "unsure": ["comp:휴대폰 앞면 (화면)", "face:screen"]}}},
+ "none_iphone1": {"split": "dev", "kind": "phone", "by": "claude-draft", "defects": ["아래쪽 모서리 벗겨짐 (p07 근접 · p06 · p08 에 작게)"], "photos": {
+   "none_iphone1_p01.webp": {"slots": ["comp:휴대폰 뒷면 (카메라)"]},
+   "none_iphone1_p02.webp": {"slots": ["comp:휴대폰 앞면 (화면)", "face:screen"]},
+   "none_iphone1_p03.webp": {"slots": ["comp:휴대폰 앞면 (화면)", "face:screen"]},
+   "none_iphone1_p04.webp": {"slots": [], "unsure": ["face:screen", "comp:휴대폰 앞면 (화면)"]},
+   "none_iphone1_p05.webp": {"slots": ["face:side"], "unsure": ["comp:휴대폰 뒷면 (카메라)"]},
+   "none_iphone1_p06.webp": {"slots": ["face:side"], "unsure": ["comp:휴대폰 뒷면 (카메라)"]},
+   "none_iphone1_p07.webp": {"slots": ["face:side"], "unsure": ["comp:휴대폰 뒷면 (카메라)"]},
+   "none_iphone1_p08.webp": {"slots": ["face:side"], "unsure": ["comp:휴대폰 뒷면 (카메라)"]},
+   "none_iphone1_p09.webp": {"slots": [], "unsure": ["comp:휴대폰 뒷면 (카메라)"]}}},
+ "none_switch1": {"split": "dev", "kind": "switch", "by": "claude-draft", "defects": [], "photos": {
+   "none_switch1_p01.webp": {"slots": ["comp:본체 화면 쪽 정면 (조이콘 양쪽)"], "unsure": ["face:sticks"]},
+   "none_switch1_p02.webp": {"slots": ["face:back"]},
+   "none_switch1_p03.webp": {"slots": []},
+   "none_switch1_p04.webp": {"slots": []},
+   "none_switch1_p05.webp": {"slots": []}}},
+ "none_switch2": {"split": "dev", "kind": "switch", "by": "claude-draft", "defects": [], "photos": {
+   "none_switch2_p01.webp": {"slots": ["comp:본체 화면 쪽 정면 (조이콘 양쪽)", "face:screen"], "unsure": ["face:sticks"]},
+   "none_switch2_p02.webp": {"slots": ["face:back"]},
+   "none_switch2_p03.webp": {"slots": ["comp:본체 화면 쪽 정면 (조이콘 양쪽)", "face:screen"], "unsure": ["face:sticks"]}}},
+ "none_doll": {"split": "dev", "kind": "doll", "by": "claude-draft", "defects": [], "photos": {
+   "none_doll_p01.webp": {"slots": ["comp:인형 정면"]},
+   "none_doll_p02.webp": {"slots": ["face:back"], "unsure": ["face:tag"]}}},
+ "none_macbook": {"split": "dev", "kind": "laptop", "by": "claude-draft", "defects": [], "photos": {
+   "none_macbook_p01.webp": {"slots": ["comp:펼친 노트북 (화면 + 키보드)", "face:screen"]},
+   "none_macbook_p02.webp": {"slots": [], "unsure": ["face:lid"]},
+   "none_macbook_p03.webp": {"slots": [], "unsure": ["face:screen"]},
+   "none_macbook_p04.webp": {"slots": [], "unsure": ["face:screen"]},
+   "none_macbook_p05.webp": {"slots": [], "unsure": ["face:screen"]},
+   "none_macbook_p06.webp": {"slots": [], "unsure": ["face:screen"]}}}
+}

@@ -287,6 +287,61 @@ def photo_review(images: list[bytes], answer: bytes | None = None, ref: dict | N
             "fit": fit}
 
 
+def sell_read(images: list[bytes], kind: str, slots: list[dict], defects: list[dict], facts: list[dict],
+              sketch: bytes | None = None) -> list[dict]:
+    """판매글 장부 채우기 (12-22, VLM 1회) — 사진 순서대로 [{"fits", "defects", "facts"}]. 장부(sell_ledger.apply_reading)가 읽는다.
+    slots · facts 는 장부의 칸 설명, defects 는 [{"key": 장부 key 또는 "denied", "where", "what"}].
+    모델에겐 S1 · D1 · F1 번호로 주고 여기서 key 로 되돌린다 — 모르는 번호는 버린다. 응답이 깨지면 예외."""
+    client = get_client()      # 붙잡아 둔다 — .models 만 쓰면 동시에 처음 부를 때 연결이 닫힌다 (12-22 eval 13개 중 3개)
+    prompt = P.sell_read_prompt(
+        len(images), kind,
+        [f["label"] + (" [drawing]" if f["group"] == "composition" and sketch else "") for f in slots],
+        [f"{prompt_safe(d['where'], 40)} {prompt_safe(d['what'], 40)}" for d in defects],
+        [f["label"] + (f" (one of: {', '.join(f['options'])})" if f.get("options") and f["key"] != "battery" else
+                       " (maximum capacity %, number only)" if f["key"] == "battery" else "") for f in facts],
+        sketch is not None)
+    parts = []
+    for i, b in enumerate(images):
+        parts += [f"Seller photo {i}:", image_part(b, "image/jpeg", "sell_read")]
+    if sketch is not None:
+        parts += ["LINE DRAWING:", image_part(sketch, "image/png", "sell_read")]
+    with observe("sell_read", as_type="generation", model=vlm_model("sell_read"), input=prompt) as obs:
+        resp = client.models.generate_content(
+            model=vlm_model("sell_read"), contents=[*parts, prompt],
+            config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json",
+                                               thinking_config=thinking("sell_read")))
+        data = parse_json(resp.text)
+        if obs is not None:
+            obs.update(output=data, usage_details=_usage(resp))
+    rows = data.get("photos") if isinstance(data, dict) else None
+    by_index = {p["index"]: p for p in rows if isinstance(p, dict) and type(p.get("index")) is int} if isinstance(rows, list) else {}
+    if not all(i in by_index for i in range(len(images))):      # 한 장이라도 빠지면 "안 보인다" 로 오해한다
+        raise ValueError(f"sell_read: 응답에 빠진 사진이 있음: {str(data)[:200]}")
+    if not all(isinstance(by_index[i].get(k), list) for i in range(len(images)) for k in ("fits", "defects", "facts")) or \
+            not all(isinstance(x, dict) and isinstance(x.get("ok"), bool) for i in range(len(images)) for x in by_index[i]["fits"]):
+        raise ValueError(f"sell_read: 응답 모양이 다름: {str(data)[:200]}")
+    slot_of = {f"S{i}": f["key"] for i, f in enumerate(slots, 1)}
+    defect_of = {f"D{i}": d["key"] for i, d in enumerate(defects, 1)}
+    fact_of = {f"F{i}": f["key"] for i, f in enumerate(facts, 1)}
+
+    def dicts(p, name):
+        return [x for x in p[name] if isinstance(x, dict)]
+
+    out = []
+    for i in range(len(images)):
+        p = by_index[i]
+        out.append({
+            "fits": [{"slot": slot_of[x["slot"]], "ok": x["ok"], "reason": (_text(x.get("reason")) or "")[:80].rstrip(".")}
+                     for x in dicts(p, "fits") if str(x.get("slot")) in slot_of],
+            "defects": [{"same": defect_of.get(str(x.get("same"))), "where": (_text(x.get("where")) or "")[:40],
+                         "what": (_text(x.get("what")) or "")[:40], "major": x.get("major") is True,
+                         "close": x.get("close") is True} for x in dicts(p, "defects")],
+            "facts": [{"key": fact_of[x["fact"]], "value": (_text(x.get("value")) or "")[:80],
+                       "warning": (_text(x.get("warning")) or "")[:80].rstrip(".")}
+                      for x in dicts(p, "facts") if str(x.get("fact")) in fact_of and _text(x.get("value"))]})
+    return out
+
+
 def composition_check(images: list[bytes], answer: bytes) -> dict:
     """정답 구도로 만들 수 있나 (10-11, VLM 1회) — 반환 {"ok": bool, "need": str, "why": str}.
     판단은 모델이 판매자 사진 · 정답 사진을 보고 한다 (규칙 각도 X). 깨지면 예외."""

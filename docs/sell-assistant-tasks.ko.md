@@ -3,6 +3,8 @@
 터미널(Claude Code)에서 이 문서를 읽고 순서대로 구현한다. 왜 · 무엇은 [`sell-assistant.ko.md`](sell-assistant.ko.md),
 정한 과정은 [`study/2026-12-22-sell-assistant-direction.md`](../study/2026-12-22-sell-assistant-direction.md).
 
+> 12-22 저녁: 1 · 3 은 끝, 2 · 4 는 유료 실행 전까지 됐다 — study §8. 아래 "지금 있는 것"은 시작할 때의 상태다.
+
 ## 핵심 (12-22 사용자)
 
 필수 사진은 물건 종류마다 새로 정하는 게 아니다. **정답 구도를 이미 줬으니** 필요한 자료는 두 묶음이다.
