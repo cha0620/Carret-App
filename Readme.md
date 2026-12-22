@@ -17,7 +17,7 @@ false listing. Carret uses generative AI but **enforces honesty with structure, 
 | | |
 |---|---|
 | **Problem** | Generative models silently change the item (logo lettering, handlebar shape, counts, a screen that wasn't there) |
-| **Approach** | Four layers of honesty — ① risk check before generating ② controlled inputs ③ checks + one retry after generating ④ human confirmation and honest labels |
+| **Approach** | Four layers of honesty — ① photo check before generating ② controlled inputs ③ checks + one retry after generating ④ human confirmation and honest labels |
 | **Choice** | The seller picks **[Tidy with AI]** (generation) or **[Background only]** (original item pixels kept) |
 | **Stack** | FastAPI · LangGraph · fal.ai (FLUX.2 edit) · Gemini (VLM) · DINOv2 · OpenCV · SQLite/S3 · Langfuse · Vanilla JS |
 | **Quality** | 798 unit tests (no external calls, CI on every PR) + an eval suite that calls the real APIs |
@@ -28,7 +28,7 @@ false listing. Carret uses generative AI but **enforces honesty with structure, 
 
 | Layer | What it does | Failure that motivated it |
 |---|---|---|
-| ① Before | Analyse the photo and show risk reasons (cut off, overlapping, heavy wear, many items) so the seller chooses. If the photos cannot support the chosen composition, a VLM **asks for the missing photo** | 2 CDs became 1 or 3; a set failed 4 of 4 generations |
+| ① Before | Check whether the photos can support the chosen composition; if not, a VLM **asks for the missing photo** against the line drawing (pre-generation risk routing — cut off, overlapping, many items — was removed on 10-11: generate first, then check) | 2 CDs became 1 or 3; a set failed 4 of 4 generations |
 | ② Inputs | Reference compositions are given as **line drawings + action sentences**, never the reference photo. Only items the seller picked are generated | Feeding the reference photo copied the reference product (MacBook → Air) |
 | ③ After | Checklist that the original logos/marks survived, per-kind piece counts for sets. On failure, one retry with the reason attached | Shipped results had altered logos and duplicated game cases |
 | ④ Human | Each result says "redrawn by AI" vs "original item". Wrong spots can be **painted and fixed** (A/B of two inpainting models); the seller confirms the final photo | Automatic checks missed a changed handlebar and an invented screen |
@@ -64,18 +64,17 @@ LangGraph `StateGraph` — [`backend/app/services/pipeline/`](backend/app/servic
 
 ```
 load → analyze → plan ─┬─ generate:   [read_text] → generate → validate_result → score_similarity → verify ─┐
-                       ├─ background: composite (original item pixels + new background)                    ├→ save_inspect → finalize
-                       └─ original:   keep_original                                                        ┘
+                       └─ background: composite (original item pixels + new background; original if cutout fails) ┴→ save_inspect → finalize
 ```
 
 | File | Role |
 |---|---|
 | `analysis.py` | One VLM call: item, identity marks, photo type, wear, text level, location |
 | `selection.py` | Seller's picks · counting set pieces |
-| `routing.py` | Branching — seller's choice (`user_mode`) and risk reasons (`risk_reason`) |
+| `routing.py` | Branching — generate or background swap by the seller's choice (`user_mode`), and whether to read text |
 | `generation.py` | Reference composition, minimal prompt, set JSON, `generate` |
 | `checks.py` | Photo validity, mark preservation, piece counts, retry note, DINO signals |
-| `composite.py` | Background replacement, keep original |
+| `composite.py` | Background replacement (original if the cutout fails) |
 | `results.py` · `graph.py` | Inspect/DB records, graph assembly, `run_transform` |
 
 About **$0.03** and 35–60 s per item on the generation path (Gemini flash + fal FLUX.2 flash; Langfuse medians, 2026-09-29).

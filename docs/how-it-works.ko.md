@@ -22,7 +22,7 @@ README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 �
 | 3 사진 검토 | 사진마다 "보이는 것", 더 올리면 좋은 사진, 기준 사진 · 같이 넣을 사진 추천 | `POST /api/items/{id}/review` | Gemini 1회 (`photo_review`) — 고른 정답 사진과 `needs` 를 같이 본다 (10-09) | 규칙 각도 라벨은 안 쓴다 |
 | 4 구성품 목록 | 본품 · 구성품 · 부가품 · 안 팔아요 고르기 | `POST /api/components` (빠른 목록, 약 2초) + `POST /api/analyze` (전체 분석) | Gemini lite 1회 + 분석 1회 | **고르면 고른 것 전부 생성**, 안 바꾸면 기본값 = 본체 하나 (10-11) |
 | 5 정답 구도 | 선 그림 카드 중 하나 (품목에 맞는 것이 기본) | `GET /api/refs` | — | 정답 원본 사진은 생성에 넣지 않는다 (10-04 · 10-08) |
-| 6 실행 | **[AI로 정리하기]** · **[배경만 바꾸기]** | `POST /api/transform` (`mode`) | 아래 2장 | 분석이 위험 이유를 찾으면 ⚠️ 안내 + 배경 교체를 추천 버튼으로. 생성도 누를 수 있다 (10-11) |
+| 6 실행 | **[AI로 정리하기]** · **[배경만 바꾸기]** | `POST /api/transform` (`mode`) | 아래 2장 | 배경 교체는 판매자가 고를 때만. 고른 구도에 사진이 모자라면 📐 안내 + [사진 더 올리기] (10-11) |
 | 7 결과 | 정직 표시 배지 · 검증용 구성품 목록 · [따로 만들기] · 상세 사진 요청 | — | — | |
 | 8 고치기 | 🖌️ 틀린 곳 칠해서 고치기 → `inpaint.html` | `POST /api/inpaint` · `/inpaint/pick` | flash + Kontext 인페인팅 (A/B, 블라인드) | 칠한 곳만 붙인다 (10-11) |
 | 9 확정 · 피드백 | [✅ 이대로 쓰기] · 별점 · 태그 · 코멘트 | `POST /api/final` · `/api/feedback` | — | 태그에 "📷 원본에 이 구도 사진이 없음" (10-11) |
@@ -33,8 +33,7 @@ README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 �
 
 ```
 load → analyze → plan ─┬─ 생성:      [read_text] → generate → validate_result → score_similarity → verify ─┐
-                       ├─ 배경 교체: composite                                                            ├→ save_inspect → finalize
-                       └─ 원본 그대로: keep_original                                                     ┘
+                       └─ 배경 교체: composite (오리기 실패면 원본 그대로)                                 ┴→ save_inspect → finalize
 ```
 
 ### 2-1. analyze — 원본 분석 (`analysis.py`, Gemini 3.8-flash high, 1회)
@@ -54,14 +53,13 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 
 ### 2-3. plan — 갈림길 (`routing.py`)
 
-먼저 **위험 이유**를 찾는다 (`_composite_first_reason`): 분석 실패 · 내부 사진 · 문서 · (글자 판단이 켜졌을 때만) 잔글씨 ·
-하자 많음 · 잘림 · 구성품 겹침 · 여러 개.
+생성 전 위험 판단(분석 실패 · 내부 사진 · 문서 · 잔글씨 · 하자 많음 · 잘림 · 겹침 · 여러 개로 배경 교체에 보내던 것)은
+10-11 에 지웠다 — 먼저 생성해 보고 검사한다. 남은 갈림은 둘:
 
 | 판매자 선택 (`user_mode`) | 동작 |
 |---|---|
-| `generate` | **어떤 이유가 있어도 생성.** 이유는 `risk_reason` 으로만 남는다 (나중에 "이유별 실패율" 근거) |
-| `composite` | 배경 교체. 이유가 없으면 `user_choice` |
-| 없음 (옛 호출 · eval `--mode auto`) | 예전처럼 이유가 있으면 배경 교체 · 원본 그대로 |
+| `composite` | 배경 교체 (`composite_reason = "user_choice"`). 오리기가 실패하면 원본 그대로 |
+| 그 밖 (`generate` · 없음) | 생성. 글자 판단이 켜져 있고 글자 수준이 simple 이면 먼저 `read_text` |
 
 ### 2-4. generate — 생성 (`generation.py`, fal `flux-2/flash/edit` 8스텝)
 
