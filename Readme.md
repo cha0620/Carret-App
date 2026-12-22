@@ -82,6 +82,14 @@ About **$0.03** and 35–60 s per item on the generation path (Gemini flash + fa
 
 ---
 
+## 🔭 Where it is going (in progress)
+
+Carret is growing from fixing one photo into **an AI that asks for the photos and facts a listing still needs, one at a time, until the
+listing is ready**. So far only the rules for smartphones exist (what is required, what to ask next, when to stop); there is no UI yet
+— [design](docs/sell-assistant.ko.md) · [why it changed](study/2026-12-22-sell-assistant-direction.md) (Korean).
+
+---
+
 ## 🚀 Getting Started
 
 ```bash

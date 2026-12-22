@@ -84,6 +84,14 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 
 ---
 
+## 🔭 다음 방향 (만드는 중)
+
+사진 한 장을 고치는 데서, **판매글이 완성될 때까지 필요한 사진과 정보를 하나씩 요청하는 AI** 로 넓히고 있습니다.
+지금은 스마트폰용 규칙(무엇이 필요하고, 다음에 무엇을 묻고, 언제 끝내나)까지 만들었고 화면에는 아직 없습니다
+— [설계](docs/sell-assistant.ko.md) · [왜 바꿨나](study/2026-12-22-sell-assistant-direction.md).
+
+---
+
 ## 🚀 시작하기
 
 ```bash
