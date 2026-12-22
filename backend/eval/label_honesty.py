@@ -13,7 +13,9 @@
 돈이 드는 호출 없음 — 저장된 파일만 읽는다.
 """
 import argparse
+import fnmatch
 import json
+import random
 import sqlite3
 import time
 from functools import partial
@@ -77,7 +79,7 @@ def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict
         if d.get("mode") != "generate" or (not include_all and d.get("gate_passed") is not True):
             continue
         storage, run = q.parent.parent, q.parts[-4]
-        if (runs and run not in runs) or f"{run}/{q.name[: -len('_inspect.json')]}" in excluded:
+        if (runs and not any(fnmatch.fnmatch(run, r) for r in runs)) or f"{run}/{q.name[: -len('_inspect.json')]}" in excluded:
             continue
         stem = q.name[: -len("_inspect.json")]
         fid = stem[:32]
@@ -91,6 +93,25 @@ def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict
                     "source": _source_names(storage.parent).get(fid) or "",
                     "inputs": inputs[run].get(fid, []),
                     "original": str(original.relative_to(RUNS)), "result": str(result.relative_to(RUNS))})
+    return out
+
+
+def blinded(case_list: list[dict]) -> list[dict]:
+    """어느 방식의 결과인지 모르게 (12-22 단순한 방식 대 Carret) — 순서를 섞고, 방식마다 다른 인풋 표시(들어감 · 선 그림) 대신
+    그 게시글의 상품 사진 전부를 똑같이 보여 준다. 섞는 순서는 고정 — 다시 열어도 이어서 단다."""
+    dataset = json.loads((DATA / "dataset.json").read_text(encoding="utf-8"))
+    by_post: dict = {}
+    for e in dataset:
+        if e.get("post") and e.get("slot") == "product":
+            by_post.setdefault(e["post"], []).append({"path": f"images/{e['file']}", "name": e["file"], "fed": False})
+    out = []
+    for c in case_list:
+        try:
+            post = json.loads((RUNS / c["run"] / "posts.json").read_text(encoding="utf-8"))[0]["post"]
+        except (OSError, ValueError, LookupError):
+            post = None
+        out.append({**c, "blind": True, "inputs": by_post.get(post, [])})
+    random.Random("blind").shuffle(out)
     return out
 
 
@@ -186,7 +207,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8002)
     ap.add_argument("--all", action="store_true", help="게이트 탈락 · 검사 안 한 생성본까지")
-    ap.add_argument("--runs", default="", help="이 실행만 (쉼표) — 예: picks-flash-1011")
+    ap.add_argument("--runs", default="", help="이 실행만 (쉼표, * 가능) — 예: picks-flash-1011 · cmp-*")
+    ap.add_argument("--blind", action="store_true", help="방식을 숨기고 섞어서 채점 (run_compare.py 비교용)")
     ap.add_argument("--summary", action="store_true", help="서버 없이 라벨 집계만")
     ap.add_argument("--labels", type=Path, default=None, help="라벨 파일 (기본 data/honesty_labels.json — 시험용으로 바꿀 때)")
     a = ap.parse_args()
@@ -197,6 +219,8 @@ def main():
     if a.summary:
         print(json.dumps(summary(cl, load_labels()), ensure_ascii=False, indent=1))
         return
+    if a.blind:
+        cl = blinded(cl)
     Handler.case_list = cl
     print(f"라벨 대상 {len(cl)}장 — http://localhost:{a.port}")
     ThreadingHTTPServer(("127.0.0.1", a.port), partial(Handler, directory=str(RUNS))).serve_forever()
