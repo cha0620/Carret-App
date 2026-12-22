@@ -48,6 +48,10 @@ def intake_mod(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "DATASET", tmp_path / "data" / "dataset.json")
     monkeypatch.setattr(mod, "LABELS_CSV", inbox / "labels.csv")
     monkeypatch.setattr(mod, "SPLIT_LOG", tmp_path / "data" / "splits.jsonl")
+    # 층 목표는 테스트용으로 고정 — 실제 목표(12-21 에 물건 종류 12개로 바꿈)가 바뀌어도
+    # 할당량 · dev/test 섞기 검사가 흔들리지 않게
+    monkeypatch.setattr(mod, "STRATA", {"none": (25, 5), "wear": (35, 8), "dense": (10, 3),
+                                        "doc": (15, 4), "inside": (8, 2), "edge": (7, 3)})
     return mod
 
 

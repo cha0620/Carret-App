@@ -101,14 +101,14 @@ function show() {
   if (document.activeElement) document.activeElement.blur();   // 저장 뒤 숫자 키가 메모에 들어가지 않게
   window.scrollTo(0, 0);
   const c = cases[i];
-  $('meta').textContent = `${i + 1}번째 · ${c.item || '물건'} · ${c.source || '원본 이름 없음'} · ${c.id}`;
+  $('meta').textContent = c.blind ? `${i + 1}번째` : `${i + 1}번째 · ${c.item || '물건'} · ${c.source || '원본 이름 없음'} · ${c.id}`;
   const ins = c.inputs || [];
-  $('inputs-title').textContent = ins.length ? `인풋 ${ins.length}장 — 주황 테두리 = 모델에 들어감, 회색 = 올렸지만 생성엔 안 들어감 (눌러서 크게)` : '인풋 기록 없음 — 아래 원본 한 장만';
+  $('inputs-title').textContent = c.blind ? `판매자가 올린 상품 사진 ${ins.length}장 (눌러서 크게)` : ins.length ? `인풋 ${ins.length}장 — 주황 테두리 = 모델에 들어감, 회색 = 올렸지만 생성엔 안 들어감 (눌러서 크게)` : '인풋 기록 없음 — 아래 원본 한 장만';
   $('inputs').replaceChildren(...ins.map(x => {
     const f = document.createElement('figure'); f.className = x.fed ? 'fed' : '';
     const im = document.createElement('img'); im.src = '/data/' + x.path; im.loading = 'lazy';
     im.onclick = () => { $('big').replaceChildren(Object.assign(document.createElement('img'), { src: im.src })); $('big').style.display = 'flex'; };
-    const cap = document.createElement('figcaption'); cap.textContent = x.name + (x.fed ? ' · 들어감' : ' · 안 들어감');
+    const cap = document.createElement('figcaption'); cap.textContent = x.name + (c.blind ? '' : x.fed ? ' · 들어감' : ' · 안 들어감');
     f.append(im, cap); return f;
   }));
   $('orig').src = '/runs/' + c.original;

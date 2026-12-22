@@ -29,6 +29,8 @@ IMAGES = HERE / "data" / "images"
 SKETCH = HERE / "data" / "refs" / "sketch"
 OUT = RUNS / "_pipe"
 TRANSLATE = True
+HIDDEN: set[str] = set()   # --public: 공개 금지(edge_tags 에 private) 사진 — 그 사진이 든 게시글은 통째로 뺀다 (12-21)
+PUBLIC_OUT = RUNS / "_pipe_public"   # 공개용은 따로 — 내부용(_pipe)에 복사된 사진이 섞이지 않게
 GATE = {True: "통과", False: "탈락", None: "검사 안 함 (지킬 마크 0개)"}
 SKIP_OBS = {"transform", "item_signals", "generate_image", "dino_similarity", "item_dino_similarity",
             "item_patch_similarity", "transform_dev"}
@@ -74,6 +76,20 @@ class Ko:
                 return ""
             self.f.write_text(json.dumps(self.d, ensure_ascii=False, indent=1), encoding="utf-8")
         return self.d[s]
+
+
+def private_files() -> set[str]:
+    """dataset.json 에서 edge_tags 에 private 가 달린 사진 — 전화번호 · 번호판 · 남의 문서가 찍힌 것."""
+    f = HERE / "data" / "dataset.json"
+    if not f.exists():   # 조용히 빈 목록이면 공개용이 아무것도 안 가린다
+        raise SystemExit(f"{f} 가 없다 — 공개 금지 목록을 못 읽어 멈춘다")
+    return {Path(e["file"]).name for e in json.loads(f.read_text(encoding="utf-8"))
+            if "private" in (e.get("edge_tags") or [])}
+
+
+def _withheld(x: dict) -> bool:
+    """게시글에 공개 금지 사진이 하나라도 있으면 — 생성 결과 · 읽은 글자 · VLM 출력에도 남을 수 있어 통째로 뺀다."""
+    return bool(HIDDEN) and any(Path(p).name in HIDDEN for p in [x.get("main") or "", *(x.get("all") or [])])
 
 
 def _img(src: Path, cap: str, cls: str = "") -> str:
@@ -179,6 +195,8 @@ def _vlm_section(calls: list[dict], ko: Ko) -> str:
 
 
 def _case(run: str, rd: Path, x: dict, fid: dict, ko: Ko, uploaded: dict | None = None) -> str:
+    if _withheld(x):
+        return f"<section><h2>공개 금지 게시글 — 뺌</h2><p class=muted>개인정보가 찍힌 사진이 있어 공개용 페이지에서 뺐다.</p></section>"
     f = fid.get(x["main"])
     q = rd / "storage" / "quality"
     an = json.loads((q / f"{f}_analysis.json").read_text(encoding="utf-8")) if f and (q / f"{f}_analysis.json").exists() else {}
@@ -287,6 +305,8 @@ def _compare(runs: list[str]) -> str:
         if not pj.exists():
             continue
         for x in json.loads(pj.read_text(encoding="utf-8")):
+            if _withheld(x):
+                continue
             col = (x.get("model") or "fal-ai/flux-2/flash/edit").split("/", 1)[-1]
             if col not in cols:
                 cols.append(col)
@@ -322,14 +342,20 @@ def build(runs: list[str]) -> Path:
 
 
 def main():
-    global TRANSLATE
+    global TRANSLATE, OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("runs", nargs="*")
     ap.add_argument("--port", type=int, default=8001)
     ap.add_argument("--no-serve", action="store_true")
     ap.add_argument("--no-translate", action="store_true")
+    ap.add_argument("--public", action="store_true", help="공개용: private 태그 사진을 빼고 만든다")
     a = ap.parse_args()
     TRANSLATE = not a.no_translate
+    if a.public:
+        HIDDEN.update(private_files())
+        OUT = PUBLIC_OUT
+        shutil.rmtree(OUT, ignore_errors=True)   # 예전 공개용 복사본이 남지 않게
+        print(f"공개 금지 사진 {len(HIDDEN)}장 — 든 게시글은 뺀다")
     runs = a.runs or [p.parent.name for p in sorted(RUNS.glob("*/posts.json"), key=lambda p: p.stat().st_mtime)[-3:][::-1]]
     print(build(runs))
     if not a.no_serve:
