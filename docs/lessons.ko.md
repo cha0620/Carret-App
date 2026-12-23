@@ -25,7 +25,7 @@ README 에서 옮긴 전문 (2026-10-11). 날짜별 맥락은 [`study/`](../stud
 - **외부 연동은 전부 선택 사항**: Langfuse, S3가 없어도 앱은 똑같이 동작한다
 - **VLM 비용은 호출마다 다르게**: 이미지 토큰은 픽셀 크기가 아니라 해상도 등급으로 정해진다
   (gemini-3.x: low 268 / high 1,066). 큰 그림만 보는 호출(품목 분류·구도 확인)은 low + lite 모델,
-  작은 흠집·글씨를 보는 호출(analyze·verify·글자 읽기)은 high. 모든 호출에 생각 토큰 상한
+  작은 흠집·글씨를 보는 호출(analyze·verify)은 high. 모든 호출에 생각 토큰 상한
   (`vlm.py` 의 `DEFAULT_THINKING` / `DEFAULT_MEDIA_RESOLUTION` / `DEFAULT_MODELS`)
 
 ---

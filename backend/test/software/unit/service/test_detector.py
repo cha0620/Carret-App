@@ -146,15 +146,6 @@ MALFORMED = [
 ]
 
 
-# ── read_item_text(strict=...) : 가드용 결과 읽기 ──
-@pytest.mark.parametrize("resp", [{}, {"texts": None},])
-def test_read_item_text_strict_raises_without_texts_list(monkeypatch, resp):
-    from app.services.ai import detector
-    monkeypatch.setattr(detector, "_call", lambda *a, **k: resp)
-    with pytest.raises(ValueError):
-        detector.read_item_text(b"img", "shoe", strict=True)
-
-
 # ── 호출 이름별 이미지 해상도 · 모델 (app.core.vlm) ──
 from app.core.config import settings as _settings  # noqa: E402
 
@@ -272,7 +263,7 @@ def test_analyze_item_cut_off_missing_is_false(monkeypatch):
 
 @pytest.mark.parametrize("texts", ["missing", None,])
 def test_analyze_without_texts_list_leaves_key_out(monkeypatch, texts):
-    """옛 프롬프트(texts 없음) · 이상한 값이면 키가 없다 — read_text 가 예전처럼 따로 읽는다."""
+    """옛 프롬프트(texts 없음) · 이상한 값이면 키가 없다 ("글자 없음"과 구분)."""
     resp = dict(_ANALYZE_FULL) if texts == "missing" else {**_ANALYZE_FULL, "texts": texts}
     _analyze_with(monkeypatch, resp)
     assert "item_texts" not in detector.analyze(b"img")

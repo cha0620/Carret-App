@@ -25,13 +25,12 @@ LEVELS = {"minimal", "low", "medium", "high"}
 #             어긋나고, 상한 2048 이면 8장 중 7장이 기본과 같은 판정 + 폭주 차단.
 #   classify, auto_feedback : 꺼도 결과 동일(8/8, 별점 7/8) → minimal
 #   detect, judge, check_photo : 끄면 앵커가 빠지거나 점수가 2점씩 흔들림, 원래 싸다 → 기본값 유지
-#   item_text : 2026-09-26 Langfuse 에서 1회 생각 62,912 토큰($0.57, 최근 500건 비용의 25%) — 정상
+#   item_text(글자 읽기, 12-23 지움) : 2026-09-26 Langfuse 에서 1회 생각 62,912 토큰($0.57, 최근 500건 비용의 25%) — 정상
 #               호출은 276~1,044 토큰이라 verify 와 같은 상한으로 폭주만 막는다
 #   analyze, judge, check_photo : 기본값(생각 켬)은 유지하되 폭주만 막는 넉넉한 상한 — 최근
 #               500건 중 1,000 토큰을 넘은 적이 거의 없어 판정엔 영향이 없고, 최악만 막는다
 DEFAULT_THINKING: dict[str, str | int] = {
     "verify": 2048,
-    "item_text": 2048,
     "analyze": 4096,              # detect 와 같은 눈(글자 판독·사용감) — 기본 모델·기본 해상도, 폭주 상한만
     "judge": 4096,
     "check_photo": 4096,
@@ -48,7 +47,7 @@ DEFAULT_THINKING: dict[str, str | int] = {
 
 
 # 호출 이름별 모델 — 비어 있으면 전부 settings.VLM_MODEL. 호출마다 필요한 눈이 달라서(품목 분류·구도
-# 확인은 큰 그림, detect/verify/item_text 는 작은 흠집·글씨) 싼 모델로 돌려도 되는 호출이 있다.
+# 확인은 큰 그림, analyze/verify 는 작은 흠집·글씨) 싼 모델로 돌려도 되는 호출이 있다.
 # 2026-09-26 비교(로컬 17쌍, 같은 조건, 기준 gemini-3.5-flash):
 #   classify, check_photo → 3.5-flash-lite: 품목 16/17 같은 뜻, valid 15/17 (3.8-flash 도 15/17), 단가 ~1/5
 #   item_text: 3.8-flash 기준 글자 71%, lite 13%(JSON 깨짐 6건) / detect: 앵커 32→24(3.8)·17(lite)
@@ -90,7 +89,7 @@ def thinking(name: str) -> types.ThinkingConfig | None:
 
 # 이미지 해상도 — gemini-3.x 는 픽셀 크기가 아니라 이 등급으로 이미지 토큰이 정해진다 (2026-09-26
 # count_tokens: 384px 로 줄여도 그대로, low 268 / medium 542 / high(기본) 1,066). 이미지를 줄여 보내는
-# 건 비용에 효과가 없다. 작은 흠집·글씨를 봐야 하는 detect/verify/item_text 는 기본(high) 유지,
+# 건 비용에 효과가 없다. 작은 흠집·글씨를 봐야 하는 analyze/verify 는 기본(high) 유지,
 # 물건 종류·구도·자막만 보는 호출은 low — 둘 다 비용의 75~79% 가 입력(이미지)이었다.
 MEDIA_LEVELS = {"low", "medium", "high"}
 DEFAULT_MEDIA_RESOLUTION: dict[str, str] = {

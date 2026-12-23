@@ -1,6 +1,7 @@
 # 터미널 작업 지시서 — `read_text` 단계 지우기 (2026-12-23)
 
-계획만 적은 문서다. 코드는 아직 바꾸지 않았다. 기준 코드: `feat/sell-assistant` 의 `e99001e`.
+> 12-23: 끝남 — [`study/2026-12-23-remove-read-text.md`](../study/2026-12-23-remove-read-text.md). 아래는 시작할 때의 계획이다 (기준 코드 `e99001e`).
+> `text_lock` 설정은 남겼지만 이제 읽는 코드가 없다. 아래 "아직 쓴다"는 `presets.text_lock()` 함수 얘기다.
 
 ## 왜
 

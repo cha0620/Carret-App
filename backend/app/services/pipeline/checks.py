@@ -57,7 +57,7 @@ def _remaining(deadline: float) -> float:
 
 def _local_ocr_lines(s: State) -> tuple[list[str], list[str]]:
     """ocr_local 가드 입력 — 원본은 물건 영역(item_box)만, 결과는 전체 (생성본의 물건 위치는
-    원본과 다르고, 프리셋 배경엔 글자가 없다). EasyOCR 조각(단어 단위) 목록이라 read_text(VLM)의
+    원본과 다르고, 프리셋 배경엔 글자가 없다). EasyOCR 조각(단어 단위) 목록이라 analyze(VLM)의
     줄 목록과 단위가 다르다 — 관측용 값이다."""
     from app.services.ai import local_ocr
     return (local_ocr.read_original(s["original"], s.get("item_box")),
@@ -180,7 +180,7 @@ def _key_texts(item_texts: list, *, covered: str = "") -> list[tuple[str, str]]:
 
 
 def _verify_targets(s: State) -> list:
-    """verify 체크리스트 = detect 앵커 + read_text 가 읽은 글자 (_key_texts 로 고름).
+    """verify 체크리스트 = analyze 의 마크 + analyze 가 읽은 글자 (_key_texts 로 고름).
 
     TEXT_LOCK 은 생성 전에 "글자를 지켜라"고 부탁만 한다 — 실제로 지켜졌는지는
     여기서 게이트에 건다 (뭉개지면 preserved:false → 재생성/배경 교체).

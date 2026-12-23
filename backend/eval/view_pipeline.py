@@ -38,8 +38,7 @@ SKIP_OBS = {"transform", "item_signals", "generate_image", "dino_similarity", "i
 CALL_IMAGES = {
     "objects": "올린 상품 사진 전부 (낮은 해상도)",
     "analyze": "주 사진 1장",
-    "read_text": "주 사진 1장",
-    "item_text": "주 사진 1장",
+    "item_text": "주 사진 1장",   # 글자 읽기 — 12-23 에 지움, 옛 실행을 볼 때만
     "prep_check": "주 사진 1장 (정답 후보의 준비물이 보이나)",
     "layout_plan": "정답 사진 + 같이 넣은 상품 사진",
     "components": "주 사진 + 다른 각도",

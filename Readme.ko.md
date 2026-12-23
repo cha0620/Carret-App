@@ -20,7 +20,7 @@ Carret 은 생성 AI 를 쓰되 **정직함을 프롬프트에 부탁하지 않�
 | **해결** | 정직함을 4층으로 — ① 생성 전 사진 확인 ② 입력 통제 ③ 생성 뒤 검사 · 재생성 ④ 사람 확인 · 정직한 표시 |
 | **선택지** | 판매자가 **[AI로 정리하기]**(생성)와 **[배경만 바꾸기]**(원본 물건 픽셀 그대로)를 직접 고른다 |
 | **스택** | FastAPI · LangGraph · fal.ai (FLUX.2 edit) · Gemini (VLM) · DINOv2 · OpenCV · SQLite/S3 · Langfuse · Vanilla JS |
-| **품질** | 유닛 테스트 798개 (외부 호출 없음, PR마다 CI) + 실제 API 를 부르는 eval 스위트 |
+| **품질** | 유닛 테스트 906개 (외부 호출 없음, PR마다 CI) + 실제 API 를 부르는 eval 스위트 |
 
 ---
 
@@ -65,15 +65,15 @@ flowchart LR
 LangGraph `StateGraph` — [`backend/app/services/pipeline/`](backend/app/services/pipeline/__init__.py) (역할별 9개 파일)
 
 ```
-load → analyze → plan ─┬─ 생성:      [read_text] → generate → validate_result → score_similarity → verify ─┐
-                       └─ 배경 교체: composite (원본 물건 픽셀 + 새 배경, 오리기 실패면 원본 그대로)       ┴→ save_inspect → finalize
+load → analyze → plan ─┬─ 생성:      generate → validate_result → score_similarity → verify ─────────┐
+                       └─ 배경 교체: composite (원본 물건 픽셀 + 새 배경, 오리기 실패면 원본 그대로) ┴→ save_inspect → finalize
 ```
 
 | 파일 | 하는 일 |
 |---|---|
 | `analysis.py` | 원본 분석(VLM 1회): 물건 · 로고 마크 · 사진 종류 · 하자 · 글자 수준 · 위치 |
 | `selection.py` | 판매자 선택 반영 · 세트 구성품 세기 |
-| `routing.py` | 갈림길 — 판매자 선택(`user_mode`)대로 생성 · 배경 교체, 글자 읽기 여부 |
+| `routing.py` | 갈림길 — 판매자 선택(`user_mode`)대로 생성 · 배경 교체 |
 | `generation.py` | 정답 구도(선 그림 · 문장) · 최소 프롬프트 · 세트 JSON · generate |
 | `checks.py` | 사진 성립 · 마크 보존 · 개수 검사 · 재생성 표시 · 관측 신호(DINO) |
 | `composite.py` | 배경 교체 (오리기 실패면 원본 그대로) |

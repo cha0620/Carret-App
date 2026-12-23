@@ -1,6 +1,5 @@
-"""갈림길 — 생성할지 · 배경 교체할지 · 글자를 읽을지 (plan 과 라우팅 함수)."""
+"""갈림길 — 생성할지 · 배경 교체할지 (plan 과 라우팅 함수)."""
 import logging
-from app.core.config import settings
 
 from app.services.pipeline.state import State, _result_name
 
@@ -22,23 +21,6 @@ def plan(s: State) -> dict:
     return out
 
 
-def _needs_text(s: State) -> bool:
-    """글자 읽기가 필요한가 — analyze 가 simple 이라고 봤을 때만. text_level 이 없으면(예전
-    state·응답) simple 로 본다 = 예전처럼 읽는다. """
-    # 글자를 판단에서 뺐으면(text_gate=false, 10-11) 읽지도 않는다 — VLM 1회 절약
-    return settings.text_lock and settings.text_gate and (s.get("text_level") or "simple") == "simple"
-
-
 def _route_after_plan(s: State) -> str:
-    """배경 교체(판매자가 골랐을 때) | 글자 읽기 후 생성 | 바로 생성."""
-    if s.get("composite_reason"):
-        return "composite"
-    return "read_text" if _needs_text(s) else "generate"
-
-
-def _route_after_read_text(s: State) -> str:
+    """배경 교체(판매자가 골랐을 때) | 생성."""
     return "composite" if s.get("composite_reason") else "generate"
-
-
-def _route_after_plan_dev(s: State) -> str:
-    return "read_text" if _needs_text(s) else "use_provided"

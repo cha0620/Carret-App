@@ -220,7 +220,7 @@ def test_plan_generates_regardless_of_risk_unless_composite_chosen(user_mode):
     for st in _RISKS:
         out = pipeline_mod.plan({**_PLAN, **st, "user_mode": user_mode})
         assert "composite_reason" not in out, st
-        assert pipeline_mod._route_after_plan({**_PLAN, **st, **out}) in ("generate", "read_text"), st
+        assert pipeline_mod._route_after_plan({**_PLAN, **st, **out}) == "generate", st
 
 
 def test_plan_composite_choice_is_user_choice_even_with_risk():

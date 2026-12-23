@@ -1,7 +1,6 @@
-"""원본 읽기 · 분석(analyze) · 글자 읽기 · 게시글 구성품 목록 캐시."""
+"""원본 읽기 · 분석(analyze) · 게시글 구성품 목록 캐시."""
 import logging
 import json
-from app.core.config import settings
 from app.prompts.presets import get_preset
 from app.services.ai import detector
 from app.services.persistence import storage
@@ -22,28 +21,6 @@ def load(s: State) -> dict:
         "original": original,
         "preset": get_preset(s["preset_key"], note=s.get("style_note") or ""),
     }
-
-
-def read_text(s: State) -> dict:
-    """원본 물건 위 글자 읽기 — generate 프롬프트에 넣어 글자 뭉개짐을 줄인다.
-    analyze 가 text_level=simple 이라고 본 물건만 온다 (none 은 읽을 게 없고, dense 는 이미
-    배경 교체로 갔다). 관측 단계와 같은 실패 정책: 실패하면 글자 없이 그대로 생성한다.
-    물건 위치(item_box)는 analyze 가 준 걸 우선 — 없을 때만 여기 값을 쓴다."""
-    box = s.get("item_box")
-    if not settings.text_lock:
-        return {"item_texts": [], "item_box": box}
-    if isinstance(s.get("item_texts"), list):
-        # analyze(v2)가 이미 읽었다 — VLM 을 또 부르지 않는다 (10-01: 글자 읽기 호출이 VLM 비용의 21%,
-        # 따로 부르면 응답이 깨져도 조용히 "글자 없음"이 됐다 — analyze 는 깨지면 재시도 · detect_failed)
-        out = {"texts": s["item_texts"], "item_box": None}
-    else:
-        try:   # 옛 analyze 결과(texts 없음, 저장해 둔 것)만 여기로
-            out = detector.read_item_text(s["original"], s.get("item", "object"))
-        except Exception as e:
-            logger.warning(f"[read_text] 실패(무시): {e}")
-            return {"item_texts": [], "item_box": box}
-    # 글자가 많아도 배경 교체로 보내지 않는다 (10-11 — 생성 전 판단은 지웠다)
-    return {"item_texts": out["texts"], "item_box": box or out.get("item_box")}
 
 
 def _analysis_name(file_id: str) -> str:

@@ -7,7 +7,6 @@
   added_text       : 원본 · 생성본 비교 → 새로 생긴 글자 · 로고
   verify_combined  : 위 둘을 한 호출로 (settings.verify_combined)
   check_photo      : 생성본 구도 잘림 · 자막
-  read_item_text   : 원본 물건 위 글자 (analyze 가 texts 를 주기 전에 저장된 옛 분석만)
   classify_views / group_objects : 여러 장 업로드 — 각도 · 물건별 묶기
 
 공유: all_preserved / _box / _call / 검증 헬퍼
@@ -375,7 +374,7 @@ def analyze(image_bytes: bytes) -> dict:
     검증 없이 통과한다 (detect strict 와 같은 이유). 모르는 분류 값은 보수적인 쪽으로:
     photo_type=product(생성 경로 — 예전 동작. 없는 필드면 로그가 남아 옛 프롬프트가 보인다),
     wear_level=light(생성은 하되 heavy 로 단정하지 않음), watermark=none,
-    text_level=simple(글자 읽기 후 생성)."""
+    text_level=simple(읽은 글자를 버리지 않는 쪽)."""
     data = _call(image_bytes, P.analyze_prompt(), "analyze")
     if isinstance(data, list) and data and isinstance(data[0], dict):
         data = data[0]   # 객체 하나를 목록으로 감싸 주는 응답 (classify 에서 본 적 있음)
@@ -407,7 +406,7 @@ def analyze(image_bytes: bytes) -> dict:
         "pieces_overlap": data.get("pieces_overlap") is True,   # 구성품끼리 겹쳐 가려짐 (10-10) — 없으면 False
         "objects": _parse_objects(data.get("objects")),
         # 물건 위 글자 (10-01, 글자 읽기 호출을 합침). 응답에 texts 목록이 없으면(옛 프롬프트) 키를 두지
-        # 않는다 — read_text 가 예전처럼 따로 읽는다. 글자 수준이 simple 이 아니면 쓰지 않으니 비운다
+        # 않는다 ("글자 없음"과 구분). 글자 수준이 simple 이 아니면 쓰지 않으니 비운다
         **({"item_texts": _parse_texts(data["texts"]) if level == "simple" else []}
            if isinstance(data.get("texts"), list) else {}),
     }
@@ -489,20 +488,6 @@ def all_preserved(checks: list, *, expected: int) -> bool:
     if len(checks) < expected:
         return False
     return all(c.get("preserved") for c in checks) if checks else True
-
-
-def read_item_text(image_bytes: bytes, item: str = "object", *, strict: bool = False) -> dict:
-    """물건 "위에" 있는 글자만 읽는다 (배경·옷소매·소품 글자 제외, 자동 교정 금지).
-
-    반환: {"item_box": {x1..} | None, "texts": [{"text": str, x1..y2(있으면)}]}
-    item_box 는 OCR 을 물건 영역으로만 제한할 때 쓴다."""
-    data = _call(image_bytes, P.item_text_prompt(item), "item_text")
-    if strict and not (isinstance(data, dict) and isinstance(data.get("texts"), list)):
-        # 가드용 결과 읽기: 깨진 응답({})을 "글자 전부 사라짐"(recall 0)으로 읽으면 안 된다
-        raise ValueError(f"item_text: 응답에 texts 목록 없음: {str(data)[:200]}")
-    item_box = _from_box_2d({"box_2d": data.get("item_box_2d")})
-    item_box = _box(item_box) if _has_box(item_box) else None
-    return {"item_box": item_box, "texts": _parse_texts(data.get("texts"))}
 
 
 def _parse_texts(raw) -> list[dict]:

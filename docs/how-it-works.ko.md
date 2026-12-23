@@ -32,8 +32,8 @@ README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 �
 ## 2. 변환 파이프라인 (`backend/app/services/pipeline/`)
 
 ```
-load → analyze → plan ─┬─ 생성:      [read_text] → generate → validate_result → score_similarity → verify ─┐
-                       └─ 배경 교체: composite (오리기 실패면 원본 그대로)                                 ┴→ save_inspect → finalize
+load → analyze → plan ─┬─ 생성:      generate → validate_result → score_similarity → verify ─┐
+                       └─ 배경 교체: composite (오리기 실패면 원본 그대로)                   ┴→ save_inspect → finalize
 ```
 
 ### 2-1. analyze — 원본 분석 (`analysis.py`, Gemini 3.8-flash high, 1회)
@@ -59,7 +59,7 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 | 판매자 선택 (`user_mode`) | 동작 |
 |---|---|
 | `composite` | 배경 교체 (`composite_reason = "user_choice"`). 오리기가 실패하면 원본 그대로 |
-| 그 밖 (`generate` · 없음) | 생성. 글자 판단이 켜져 있고 글자 수준이 simple 이면 먼저 `read_text` |
+| 그 밖 (`generate` · 없음) | 생성 |
 
 ### 2-4. generate — 생성 (`generation.py`, fal `flux-2/flash/edit` 8스텝)
 
@@ -103,7 +103,7 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 
 ## 3. 글자 · 구도 · 정직함에 관한 지금 규칙
 
-- **글자는 대표사진에서 판단하지 않는다** (`TEXT_GATE=false`, 10-11): 잔글씨여도 생성, 글자 읽기 · 글자 검사 · 없던 글자 검사 안 함.
+- **글자는 대표사진에서 판단하지 않는다** (`TEXT_GATE=false`, 10-11): 잔글씨여도 생성, 글자 검사 · 없던 글자 검사 안 함.
   결과 아래 "글자 · 라벨 · 인증 스티커를 가까이 찍은 사진 (검증용)" 요청. 로고 · 마크 검사는 남는다
 - **구도는 모델이 판단** (10-11): `detector.composition_check` 가 판매자 사진 + 정답 사진을 보고 "지어내지 않고 이 구도로 만들 수 있나,
   모자라면 어느 방면 사진이 필요한가". eval `run_posts.py --view-check` 에서 ok=false 면 **생성하지 않고 "구도 부족"으로 기록**

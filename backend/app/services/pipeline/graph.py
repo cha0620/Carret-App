@@ -7,8 +7,8 @@ from app.core.tracing import current_trace_id, flush, observe
 from app.services.persistence import storage
 
 from app.services.pipeline.state import State
-from app.services.pipeline.analysis import analyze, load, read_text
-from app.services.pipeline.routing import _route_after_plan, _route_after_plan_dev, _route_after_read_text, plan
+from app.services.pipeline.analysis import analyze, load
+from app.services.pipeline.routing import _route_after_plan, plan
 from app.services.pipeline.generation import generate
 from app.services.pipeline.checks import (
     _route_after_validate,
@@ -38,11 +38,11 @@ logger = logging.getLogger("carret.pipeline")
 # ── 조립 ─────────────────────────────────────────
 def build(*, dev: bool = False):
     """dev=True: generate 를 use_provided 로 바꾸고 재생성·배경 교체 루프를 뺀 그래프.
-    앞단(analyze → 글자 읽기 여부)과 뒷단 노드는 운영 그래프와 같은 함수·같은 연결을 쓴다
+    앞단(load → analyze → plan)과 뒷단 노드는 운영 그래프와 같은 함수·같은 연결을 쓴다
     — verify 프롬프트 튜닝 결과가 운영과 어긋나지 않게 (judge 는 그래프 밖, 같은 함수)."""
     g = StateGraph(State)
     nodes = [("load", load), ("analyze", analyze),
-             ("read_text", read_text), ("plan", plan),
+             ("plan", plan),
              ("score_similarity", score_similarity), ("verify", verify),
              ("save_inspect", save_inspect),
              ("finalize", finalize)]
@@ -54,22 +54,16 @@ def build(*, dev: bool = False):
 
     g.add_edge(START, "load")
     g.add_edge("load", "analyze")
-    # analyze 가 먼저 — 그 text_level 로 글자 읽기(VLM 1회)를 할지 정한다. 글자 없는 물건(대부분)은
-    # 읽기가 통째로 빠진다. analyze 는 예전 classify + detect (VLM 2회 → 1회)
+    # analyze 는 예전 classify + detect + 글자 읽기 (VLM 3회 → 1회)
     g.add_edge("analyze", "plan")
 
     if dev:
-        g.add_conditional_edges("plan", _route_after_plan_dev,
-                                {"read_text": "read_text", "use_provided": "use_provided"})
-        g.add_edge("read_text", "use_provided")
+        g.add_edge("plan", "use_provided")
         g.add_edge("use_provided", "score_similarity")
         g.add_edge("score_similarity", "verify")
         g.add_edge("verify", "save_inspect")
     else:
         g.add_conditional_edges("plan", _route_after_plan,
-                                {"generate": "generate", "composite": "composite",
-                                 "read_text": "read_text"})
-        g.add_conditional_edges("read_text", _route_after_read_text,
                                 {"generate": "generate", "composite": "composite"})
         g.add_edge("generate", "validate_result")
         g.add_conditional_edges("validate_result", _route_after_validate,
@@ -87,9 +81,9 @@ def build(*, dev: bool = False):
 
 GRAPH = build()
 
-# 최악 경로 = 앞 4단계(load·analyze·plan·read_text) + composite(생성 전, 실패)
+# 최악 경로 = 앞 3단계(load·analyze·plan) + composite(생성 전, 실패)
 # + (generate·validate) × 재생성 한도 × 2(게이트 재생성)
-# + score/verify 3회 + composite + 뒷 2노드 ≈ 35. max_generate_attempts=5 여도 넉넉하게.
+# + score/verify 3회 + composite + 뒷 2노드 ≈ 34. max_generate_attempts=5 여도 넉넉하게.
 # (LangGraph 기본 25 는 기본 설정에서도 경계라, 비용을 다 쓴 뒤 예외로 끝날 수 있었다)
 RECURSION_LIMIT = 80
 
@@ -211,7 +205,7 @@ def run_transform_with_result(file_id: str, preset_key: str, result_bytes: bytes
     (verify/judge/finalize)만 돌린다 — fal.ai 를 매번 기다리지 않고
     verify/judge 프롬프트를 반복 튜닝하기 위함.
 
-    운영과 같은 노드 함수·같은 앞단 연결(detect → 글자 읽기 여부)을 쓰는 dev 그래프
+    운영과 같은 노드 함수·같은 앞단 연결(load → analyze → plan)을 쓰는 dev 그래프
     (build(dev=True))로 돌린다 — 손으로 노드를 이어 부르면 운영 그래프가 바뀔 때
     조용히 어긋난다 (로직 복사 금지: 테스트는 프로덕션을 호출하지, 베끼지 않는다).
     """

@@ -7,7 +7,7 @@ create_prompt 는 매번 새 버전을 만들고 production 라벨을 그쪽으�
 
 실행:
     cd backend && python scripts/seed_langfuse_prompts.py              # 없는 것만
-    cd backend && python scripts/seed_langfuse_prompts.py item_text    # 지정한 것 (덮어씀)
+    cd backend && python scripts/seed_langfuse_prompts.py added_text   # 지정한 것 (덮어씀)
     cd backend && python scripts/seed_langfuse_prompts.py --all        # 전부 코드 값으로 덮어씀
 
 ⚠️ preset_* 는 잠금 문구(SECONDHAND_LOCK) 없이 배경 묘사만 올라간다 — 잠금을
@@ -33,7 +33,6 @@ def prompts_to_seed() -> dict:
     (빠지면 Langfuse 미등록 → 호출마다 404 조회 후 fallback, 콘솔 수정 불가)"""
     seeds = {
         "verify_v2": verify_marks_template(),   # 생성본 게이트(마크만)
-        "item_text": frag("item_text"),
         "check_photo": check_photo_template(),
         "added_text": frag("added_text"),
         "verify_combined": frag("verify_combined"),   # verify + added_text 한 호출 (10-05)

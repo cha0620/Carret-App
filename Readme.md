@@ -20,7 +20,7 @@ false listing. Carret uses generative AI but **enforces honesty with structure, 
 | **Approach** | Four layers of honesty — ① photo check before generating ② controlled inputs ③ checks + one retry after generating ④ human confirmation and honest labels |
 | **Choice** | The seller picks **[Tidy with AI]** (generation) or **[Background only]** (original item pixels kept) |
 | **Stack** | FastAPI · LangGraph · fal.ai (FLUX.2 edit) · Gemini (VLM) · DINOv2 · OpenCV · SQLite/S3 · Langfuse · Vanilla JS |
-| **Quality** | 798 unit tests (no external calls, CI on every PR) + an eval suite that calls the real APIs |
+| **Quality** | 906 unit tests (no external calls, CI on every PR) + an eval suite that calls the real APIs |
 
 ---
 
@@ -63,7 +63,7 @@ asked for **close-up photos as verification** instead.
 LangGraph `StateGraph` — [`backend/app/services/pipeline/`](backend/app/services/pipeline/__init__.py) (9 files by role)
 
 ```
-load → analyze → plan ─┬─ generate:   [read_text] → generate → validate_result → score_similarity → verify ─┐
+load → analyze → plan ─┬─ generate:   generate → validate_result → score_similarity → verify ─────────────────────┐
                        └─ background: composite (original item pixels + new background; original if cutout fails) ┴→ save_inspect → finalize
 ```
 
@@ -71,7 +71,7 @@ load → analyze → plan ─┬─ generate:   [read_text] → generate → val
 |---|---|
 | `analysis.py` | One VLM call: item, identity marks, photo type, wear, text level, location |
 | `selection.py` | Seller's picks · counting set pieces |
-| `routing.py` | Branching — generate or background swap by the seller's choice (`user_mode`), and whether to read text |
+| `routing.py` | Branching — generate or background swap by the seller's choice (`user_mode`) |
 | `generation.py` | Reference composition, minimal prompt, set JSON, `generate` |
 | `checks.py` | Photo validity, mark preservation, piece counts, retry note, DINO signals |
 | `composite.py` | Background replacement (original if the cutout fails) |

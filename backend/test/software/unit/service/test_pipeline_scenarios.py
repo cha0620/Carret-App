@@ -76,7 +76,6 @@ class World:
                          "photo_type": "product", "wear_level": "light", "watermark": "none",
                          "text_level": "none"}
         self.analyze_errors = []   # 예외를 앞에서부터 하나씩 던진다
-        self.texts, self.read_box, self.read_error = [], None, None
         self.photo_checks = []     # 소진되면 valid
         self.verifies = []         # "pass" | "lost" | "short"(항목 하나 덜 답함) | 예외 — 소진되면 pass
         self.added = []            # added_text 답 — [{"what","where"}] 목록 | 예외, 소진되면 [] (10-03)
@@ -90,7 +89,6 @@ class World:
 
         det = pipeline_mod.detector
         monkeypatch.setattr(det, "analyze", self._analyze)
-        monkeypatch.setattr(det, "read_item_text", self._read)
         monkeypatch.setattr(det, "check_photo", self._check_photo)
         monkeypatch.setattr(det, "verify_and_locate", self._verify)
         monkeypatch.setattr(det, "added_text", self._added)
@@ -110,12 +108,6 @@ class World:
         if self.analyze_errors:
             raise self.analyze_errors.pop(0)
         return dict(self.analysis)
-
-    def _read(self, img, item="object", *, strict=False):
-        self.calls.append("read_text")
-        if self.read_error:
-            raise self.read_error
-        return {"texts": self.texts, "item_box": self.read_box}
 
     def _check_photo(self, img):
         self.calls.append("check_photo")
@@ -204,7 +196,6 @@ def _env(monkeypatch):
     monkeypatch.setattr(tracing, "_client", None, raising=False)
     monkeypatch.setattr(tracing, "_disabled", True, raising=False)
     monkeypatch.setattr(settings, "pipeline_mode", "real", raising=False)
-    monkeypatch.setattr(settings, "text_lock", True)
     monkeypatch.setattr(settings, "max_generate_attempts", 2)
     monkeypatch.setattr(settings, "local_ocr_guard", False)
     import time as _time
@@ -240,29 +231,18 @@ def test_product_without_text_generates_verifies_and_judges(w):
     assert row["bubbles"] is None                      # 말풍선 제거 — 열은 남고 NULL
 
 
-def test_product_with_simple_text_reads_it_locks_prompt_and_verifies_it(w):
+def test_product_with_simple_text_locks_prompt_and_verifies_it(w):
     """글자는 생성 프롬프트에 넣고(TEXT_LOCK) verify 체크리스트에도 건다. 원본에서도 못 읽은 줄("?")은 둘 다 뺀다."""
-    w.analysis["text_level"] = "simple"
-    w.texts = [{"text": "SONATA", **BOX_B}, {"text": "17? 5433"}]
+    w.analysis.update(text_level="simple", item_texts=[{"text": "SONATA", **BOX_B}, {"text": "17? 5433"}])
 
     out = w.run()
 
-    assert w.calls[:3] == ["analyze", "read_text", "generate"]
+    assert w.calls[:2] == ["analyze", "generate"]
     assert '"SONATA"' in w.prompts[0] and "17?" not in w.prompts[0]
     whats = [t["what"] for t in w.targets[0]]
     assert whats == [MARK["what"], 'text: "SONATA"']
     assert out["mode"] == "generate" and out["gate_passed"] is True
     assert [t["text"] for t in w.inspect()["item_texts"]] == ["SONATA", "17? 5433"]
-
-
-def test_read_text_failure_generates_without_text(w):
-    w.analysis["text_level"] = "simple"
-    w.read_error = RuntimeError("vlm down")
-    w.texts = [{"text": "SONATA"}]      # 읽기가 실패했으니 쓰이면 안 된다
-    out = w.run()
-    assert w.calls[:3] == ["analyze", "read_text", "generate"]
-    assert "SONATA" not in w.prompts[0]
-    assert out["mode"] == "generate" and w.inspect()["item_texts"] == []
 
 
 def test_soft_guard_below_band_is_reported_but_never_blocks(w):
@@ -357,7 +337,7 @@ def test_composite_choice_cutout_failure_keeps_original(w):
     """배경 교체만 골랐는데 오리기가 실패하면 생성으로 넘어가지 않고 원본 그대로."""
     w.compose_error = ValueError("no item")
     out = w.run(user_mode="composite")
-    assert "generate" not in w.calls and "read_text" not in w.calls and "judge" not in w.calls
+    assert "generate" not in w.calls and "judge" not in w.calls
     assert out["mode"] == "original" and w.result() == "orig"
 
 
@@ -379,11 +359,10 @@ def test_analyze_failure_still_generates_with_detect_failed(w, errors, analyze_c
 
 
 def test_worst_path_fits_recursion_limit(w, monkeypatch):
-    """글자 읽기 → 구도 반려 × 한도 → 게이트 재생성 → 그래도 실패면 끝.
+    """구도 반려 × 한도 → 게이트 재생성 → 그래도 실패면 끝.
     시도 횟수는 게이트 재생성 뒤에도 이어서 센다 — 재생성은 한 번뿐이다 (5 + 1)."""
     monkeypatch.setattr(settings, "max_generate_attempts", 5)
     w.analysis["text_level"] = "dense"
-    w.texts = [{"text": "SONATA"}]
     w.photo_checks = [{"valid": False, "reason": "x"}] * 10
     w.verifies = ["lost", "lost"]
     out = w.run()
@@ -426,14 +405,6 @@ def test_dev_never_composites_or_keeps_original(w, analysis):
     out = w.run_dev()
     assert "compose" not in w.calls and "compose_flat" not in w.calls
     assert out["mode"] == "generate" and w.inspect()["composite_reason"] is None
-
-
-# ══ 10-01: analyze 가 글자를 주면 글자 읽기 VLM 을 부르지 않는다 ═══════
-def test_texts_from_analyze_skip_read_text_call(w):
-    w.analysis.update(text_level="simple", item_texts=[{"text": "BRAUN"}])
-    out = w.run()
-    assert "read_text" not in w.calls
-    assert out["mode"] == "generate" and '"BRAUN"' in w.prompts[0]
 
 
 # ══ 10-03: 팔 물건 고르기 — sell · answer_count 가 analyze 결과를 바꾸고 생성 프롬프트에 실린다 ═══════
@@ -594,3 +565,31 @@ def test_combined_call_failure_keeps_generation_without_regen(combined):
     combined.verifies = [RuntimeError("down")] * 8
     out = combined.run()
     assert out["mode"] == "generate" and combined.count("generate") == 1 and "compose" not in combined.calls
+
+
+# ══ 12-23: 기본 설정에서 지나가는 단계 순서 — read_text 단계를 지우기 전 코드로 먼저 통과시켰다 ═══════
+HEAD, TAIL = ["load", "analyze", "plan"], ["score_similarity", "verify", "save_inspect", "finalize"]
+
+
+@pytest.fixture()
+def default_w(w, monkeypatch):
+    # 위 테스트용 덮어쓰기 대신 코드 기본값
+    monkeypatch.setattr(settings, "text_gate", type(settings).model_fields["text_gate"].default)
+    return w
+
+
+def _steps(graph, **state):
+    updates = graph.stream({"file_id": FID, "preset_key": PRESET, **state},
+                           {"recursion_limit": pipeline_mod.RECURSION_LIMIT}, stream_mode="updates")
+    return [name for u in updates for name in u]
+
+
+@pytest.mark.parametrize("level", ["none", "simple", "dense"])
+def test_default_step_order(default_w, level):
+    default_w.analysis["text_level"] = level
+    assert _steps(pipeline_mod.build()) == [*HEAD, "generate", "validate_result", *TAIL]
+    assert _steps(pipeline_mod.build(dev=True), provided_result=_png(GEN)) == [*HEAD, "use_provided", *TAIL]
+
+
+def test_default_step_order_composite(default_w):
+    assert _steps(pipeline_mod.build(), user_mode="composite") == [*HEAD, "composite", *TAIL]
