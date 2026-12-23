@@ -61,3 +61,13 @@
 - 로고 검사가 실패했는데 "보존됨" 으로 나가는 길이 없다
 - 길이 갈리는 곳은 `plan` · `composite` 두 군데만 남는다
 - `pytest test/software/unit` 통과
+
+## 덧붙임 (2026-12-23) — 검사를 못 했으면 통과가 아니다
+
+사용자: "검사를 못했는데 왜 통과를 해"
+
+- `verify` 는 호출이 실패하면 `verify_failed` 로 적고 통과시키지 않는다 (그대로 둔다)
+- `check_photo` 는 실패하면 `valid=True` 로 친다 (`checks.py` 의 `validate_result`, `detector.check_photo` 안의 예외 처리). "확인 못 함" 으로 남기게 바꾼다
+- 확인 못 함이어도 다시 만들지 않는다. 결과는 보여 주되 판매자에게 "잘렸는지 확인하지 못했어요" 라고 알린다 (Claude 제안)
+- `verify` 는 새 계획(`verify-product-tasks.ko.md`)에서 원본도 같이 보낸다. 원본은 이미 있으니 동시에 시작하는 데는 문제가 없다
+- 끝난 기준: `check_photo` 가 실패한 경우 "확인됨" 으로 나가지 않는 테스트가 있다
