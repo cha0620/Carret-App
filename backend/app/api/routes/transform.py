@@ -200,6 +200,7 @@ def _transform(req: TransformRequest, job_id: str | None = None):
         mode=out.get("mode", "generate"),
         detect_failed=out.get("detect_failed", False),
         verify_failed=out.get("verify_failed", False),
+        photo_check=out.get("photo_check"),
         composite_reason=out.get("composite_reason"),
         detail_pieces=out.get("detail_pieces") or [],
         detail_requests=out.get("detail_requests") or [],

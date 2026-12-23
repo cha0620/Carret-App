@@ -11,7 +11,7 @@ from app.services.ai.generator import _generate_ai
 from app.services.persistence import storage
 
 from app.services.pipeline import progress
-from app.services.pipeline.state import State, VERIFY_ATTEMPTS, _result_name, _with_retry
+from app.services.pipeline.state import State, _result_name
 from app.services.pipeline.selection import SET_BACK, _pieces
 
 logger = logging.getLogger("carret.pipeline")
@@ -56,7 +56,7 @@ def _extra_views(s: State) -> list[bytes]:
 
 
 def _style_ref(s: State) -> tuple[str, bytes] | None:
-    """정답 선 그림 (settings.style_ref). 재생성 때는 처음 고른 것 그대로 (VLM 대조를 또 하지 않는다).
+    """정답 선 그림 (settings.style_ref). 이미 고른 것이 있으면 그대로.
     게시글 단위로 미리 고른 정답(ref_file — 주 사진에서 준비물을 이미 대조함)이 있으면 그것, 없으면 이 사진으로 대조."""
     if not settings.style_ref:
         return None
@@ -92,8 +92,7 @@ QWEN_PROMPT = (
     "even if the design looks unusual.\n\n"
     "Layout: {layout}\n\n"
     "Pure white studio background, soft even lighting, subtle shadow.")
-# 최소 프롬프트 (10-09 사용자: "나열된 거 다 빼고 코트라는 거 빼고") — 물건 이름 · 목록 · 금지 없이,
-# 재시도 사유도 붙이지 않는다 (재시도도 같은 문장)
+# 최소 프롬프트 (10-09 사용자: "나열된 거 다 빼고 코트라는 거 빼고") — 물건 이름 · 목록 · 금지 없이.
 # 배경은 고른 분위기(preset background) — 실험 기본은 studio_white (10-09 앱 반영)
 MIN_PROMPT = ("Image 1 is the item.{sketch} Photograph the item from image 1 exactly as it is, standing upright, "
               "front view, centered. {background}")
@@ -108,9 +107,8 @@ ARRANGE_NOTE = " Seller's request for the arrangement: {arrange}."
 
 
 def _with_arrange(prompt: str, arrange: str) -> str:
-    """판매자 요청(놓는 방법 · 구도, 10-12)을 붙인다 — 재시도 사유(IMPORTANT …)가 있으면 그 앞에."""
-    head, sep, tail = prompt.partition("\n\nIMPORTANT: a previous attempt")
-    return head + ARRANGE_NOTE.format(arrange=arrange) + sep + tail
+    """판매자 요청(놓는 방법 · 구도, 10-12)을 붙인다."""
+    return prompt + ARRANGE_NOTE.format(arrange=arrange)
 
 
 def plan_layout(s: State, pieces: list[tuple[str, int]], extras: list[bytes]) -> str | None:
@@ -134,8 +132,7 @@ def plan_layout(s: State, pieces: list[tuple[str, int]], extras: list[bytes]) ->
     except Exception:
         pass
     try:
-        text = _with_retry(lambda: detector.layout_plan(answer, [s["original"], *extras], pieces),
-                           "layout_plan", VERIFY_ATTEMPTS)
+        text = detector.layout_plan(answer, [s["original"], *extras], pieces)
     except Exception as e:
         logger.warning(f"[layout_plan] 실패 — 규칙 배치로: {e}")
         return None
@@ -176,25 +173,13 @@ REF_LAYOUT_NOTE = (
 
 
 def generate(s: State) -> dict:
-    # 다시 만들면 떨어진 생성본은 내린다 (검사 전 사진을 계속 보여 주지 않게, 10-12 리뷰)
-    progress.publish(s.get("job_id"), "regenerating" if s.get("gen_attempts") else "generating",
-                     attempt=s.get("gen_attempts", 0) + 1, clear_preview=bool(s.get("gen_attempts")))
+    """생성은 한 번만 — 검사에 떨어져도 다시 만들지 않는다 (12-23 사용자). 다시 만들지는 판매자가 버튼으로."""
+    progress.publish(s.get("job_id"), "generating")
     preset = s["preset"]
     set_views = 0
     extra = (leave_out(s.get("leave_out") or []) + text_lock(s.get("item_texts") or []))
     if extra:
         preset = {**preset, "prompt": preset["prompt"] + extra}
-    if s.get("gate_note"):
-        preset = {**preset, "prompt": preset["prompt"] + s["gate_note"]}
-    prior_check = s.get("photo_check")
-    if prior_check and not prior_check.get("valid", True):
-        # 재시도 — 직전 반려 사유를 프롬프트에 붙여서 "맹목적" 재시도가 되지
-        # 않게 한다 (같은 프롬프트를 그대로 다시 던지면 같은 결함이 반복되기 쉬움).
-        note = prior_check.get("reason") or "구도가 잘렸거나 텍스트가 상품을 가림"
-        preset = {**preset, "prompt": preset["prompt"] + (
-            f"\n\nIMPORTANT: a previous attempt was rejected for this reason: "
-            f"\"{note}\". Show the FULL item in frame (no cropping/zoom) and do "
-            f"NOT add any caption, subtitle, watermark, or overlaid text.")}
     # 정답 구도를 문장으로 받았으면 선 그림 이미지는 넣지 않는다 (10-08 실험)
     if s.get("ref_layout"):
         # 문장과 함께 정답 선 그림 (10-08) — 원본 사진은 물건을 베껴 안 쓴다 (posts-textphoto-1008)
@@ -250,8 +235,7 @@ def generate(s: State) -> dict:
                   + (f" Layout: {s['ref_layout']}" if ref and s.get("ref_layout") else "")
                   + leave_out(kept_lo)}
     elif s.get("clean_prompt") and s.get("ref_layout"):
-        # 정리한 프롬프트로 통째로 바꾼다 (10-08 실험) — 재시도 사유는 뒤에 다시 붙인다
-        retry = preset["prompt"].split("\n\nIMPORTANT: a previous attempt", 1)
+        # 정리한 프롬프트로 통째로 바꾼다 (10-08 실험) 
         if "qwen-image" in settings.fal_model:
             # 생성기가 앞의 3장만 넣는다 — 실제로 들어가는 장수로 번호를 맞춘다
             extras = extras[:3 - 1 - (1 if ref else 0)]
@@ -261,20 +245,18 @@ def generate(s: State) -> dict:
         else:
             roles = (CLEAN_ROLE_EXTRA.format(n=len(extras)) if extras else "") + (CLEAN_ROLE_SKETCH if ref else "")
             template = CLEAN_PROMPT
-        preset = {**preset, "prompt": template.format(roles=roles, layout=s["ref_layout"], keep=s.get("ref_keep") or "")
-                  + ("\n\nIMPORTANT: a previous attempt" + retry[1].split("\n\n")[0] if len(retry) > 1 else "")}
+        preset = {**preset, "prompt": template.format(roles=roles, layout=s["ref_layout"], keep=s.get("ref_keep") or "")}
     if s.get("arrange"):
         preset = {**preset, "prompt": _with_arrange(preset["prompt"], s["arrange"])}
     kw = {**({"style_ref": ref[1]} if ref else {}), **({"extra_views": extras} if extras else {})}
     gen = _generate_ai(s["original"], preset, **kw)
     result_name = _result_name(s)
-    n = s.get("gen_attempts", 0) + 1
     # 먼저 보여 준다 (10-12) — 검사 전이라 화면이 "검사 중" 배지를 단다. 메모리에만 (progress.py)
-    progress.publish(s.get("job_id"), "checking", attempt=n, preview=gen)
+    progress.publish(s.get("job_id"), "checking", attempt=1, preview=gen)
     if settings.keep_attempts:
-        # 게이트에 걸려 배경 교체로 가면 생성본이 덮여 무엇이 바뀌었는지 볼 수 없다 (10-01) — eval 에서만 켠다
+        # 정규화하기 전 생성본 — eval 에서만 켠다
         try:
-            storage.save("attempts", f"{s['file_id']}_{s['preset_key']}_try{n}.jpg", gen)
+            storage.save("attempts", f"{s['file_id']}_{s['preset_key']}_try1.jpg", gen)
         except Exception as e:
             logger.warning(f"[generate] 시도 이미지 저장 실패(무시): {e}")
     # 저장은 validate_result 가 한다 — 검사 도중 예외로 끝난 이미지가 /storage/result/ 의
@@ -283,12 +265,8 @@ def generate(s: State) -> dict:
         "result": gen,
         "result_name": result_name,
         "prompt_used": preset["prompt"],
-        "gen_prompts": (s.get("gen_prompts") or []) + [preset["prompt"]],
+        "gen_prompts": [preset["prompt"]],
         "set_views": set_views,
-        "gen_attempts": n,
+        "gen_attempts": 1,
         "style_ref": ref[0] if ref else None,
-        "visual_similarity": None,   # 새 이미지 — 이전 결과 기준 값은 무효
-        "item_similarity": None,
-        "item_patch_similarity": None,
-        "ocr_local_recall": None,
     }

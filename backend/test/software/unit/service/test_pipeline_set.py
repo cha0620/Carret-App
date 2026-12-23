@@ -73,9 +73,8 @@ def test_generate_text_prompt_used_verbatim(monkeypatch):
 
 # ── verify: 개수 게이트 ──
 def _verify(monkeypatch, counts, gate=True, marks=None):
-    monkeypatch.setattr(pipeline_mod, "_verify_marks", lambda s: dict(marks or {"gate_passed": True}))
+    monkeypatch.setattr(pipeline_mod, "_verify_marks", lambda s, saved: dict(marks or {"gate_passed": True}))
     monkeypatch.setattr(pipeline_mod.settings, "count_gate", gate)
-    monkeypatch.setattr(pipeline_mod, "_with_retry", lambda fn, *a, **k: fn())
     monkeypatch.setattr(pipeline_mod.storage, "load", lambda *a: b"r")
     calls = []
 
@@ -97,8 +96,9 @@ def test_count_gate_mismatch_fails_gate(monkeypatch):
 
 def test_count_gate_error_blocks(monkeypatch):
     # 검사를 못 했으면 통과가 아니다 (10-10 — 504 로 못 센 결과가 채택됐다)
-    out, _ = _verify(monkeypatch, RuntimeError("vlm down"))
-    assert out["gate_passed"] is False
+    out, calls = _verify(monkeypatch, RuntimeError("vlm down"))
+    assert out["gate_passed"] is False and out["verify_failed"] is True     # "개수 다름"이 아니라 확인 못 함
+    assert out["count_mismatch"] == [] and len(calls) == 1
 
 
 def test_count_gate_off_or_already_failed_skips_call(monkeypatch):
@@ -106,13 +106,6 @@ def test_count_gate_off_or_already_failed_skips_call(monkeypatch):
     assert calls == []
     out, calls = _verify(monkeypatch, [9, 9, 9], marks={"gate_passed": False})
     assert calls == [] and out == {"gate_passed": False}
-
-
-# ── mark_gate_retry: [presence only] 표시는 프롬프트에 안 넣는다 (회귀, 10-09 qwen3-1009) ──
-def test_mark_gate_retry_strips_presence_only_tag():
-    out = pipeline_mod.mark_gate_retry({"checks": [{"what": "BRAUN [presence only]", "preserved": False}]})
-    assert '"BRAUN"' in out["gate_note"] and "presence only" not in out["gate_note"]
-    assert out["count_mismatch"] == []
 
 
 # ── detector.count_pieces ──

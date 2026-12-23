@@ -67,7 +67,7 @@ function show(s) {
       const extra = document.createDocumentFragment();
       if (step.why) extra.append(w);
       if (step.sketch_url) extra.append(Object.assign(document.createElement('img'), { src: step.sketch_url, alt: '이렇게 찍어 주세요 (선 그림)' }));
-      else if (step.do === 'confirm' && step.file_id && s.photos[step.file_id])
+      else if (step.do.startsWith('confirm') && step.file_id && s.photos[step.file_id])
         extra.append(Object.assign(document.createElement('img'), { src: s.photos[step.file_id].url, alt: '이 사진에서 봤어요' }));
       say('ai', step.ask, extra);
     } else {
@@ -101,6 +101,11 @@ function drawControls(step) {
   } else if (step.do === 'confirm') {
     controls.append(button('맞아요', () => send('맞아요', () => post('act', { do: 'confirm', key, yes: true })), 'btn-primary'),
                     button('아니에요', () => send('아니에요', () => post('act', { do: 'confirm', key, yes: false }))));
+  } else if (step.do === 'confirm_defect') {      // 하자 단계는 AI 가 제안하고 판매자가 정한다
+    const pick = (text, major) => button(step.major === major ? `${text} (AI 제안)` : text,
+      () => send(text, () => post('act', { do: 'confirm', key, yes: true, major })), step.major === major ? 'btn-primary' : 'btn-ghost');
+    controls.append(pick('눈에 띄는 하자예요', true), pick('사용감 정도예요', false));
+    if (!step.again) controls.append(button('하자가 아니에요', () => send('하자가 아니에요', () => post('act', { do: 'confirm', key, yes: false }))));
   } else if (step.do === 'choose') {
     for (const v of step.options) controls.append(button(key === 'battery' && typeof v === 'number' ? `${v}%` : String(v), () => send(String(v), () => post('act', { do: 'choose', key, value: v }))));
   } else if (step.do === 'photo') {
@@ -145,13 +150,14 @@ function drawControls(step) {
     const major = Object.assign(document.createElement('input'), { type: 'checkbox' });
     const lab = document.createElement('label');
     lab.className = 'check';
-    lab.append(major, '큰 하자 (화면 깨짐 등)');
+    lab.append(major, '눈에 띄는 하자 (찢어짐 · 깨짐 · 큰 얼룩) — 구매자에게 미리 표시하고 실제 사진을 붙여요');
     const unseen = Object.assign(document.createElement('input'), { type: 'checkbox' });
     const lab2 = document.createElement('label');
     lab2.className = 'check';
     lab2.append(unseen, '사진에 안 보이는 고장 (소리 · 충전 등)');
+    unseen.checked = !!step.explain;
     controls.append(where, what, lab, lab2,
-      button('하자 추가', () => send(`${where.value} ${what.value}${major.checked ? ' (큰 하자)' : ''}`,
+      button('하자 추가', () => send(`${where.value} ${what.value}${major.checked ? ' (눈에 띄는 하자)' : ''}`,
         () => post('act', { do: 'defect', where: where.value, what: what.value, major: major.checked, unseen: unseen.checked }))),
       button('더 없어요', () => send('더 없어요', () => post('act', { do: 'defects_done' })), 'btn-primary'));
   } else {
@@ -182,6 +188,7 @@ function drawPost(s) {
   $('progress').textContent = `필수 ${done} / ${total}`;
   $('bar-fill').style.width = `${total ? (100 * done / total) : 0}%`;
 
+  drawBadge(s);
   drawCover(s);
   drawRefs(s);
 
@@ -235,7 +242,8 @@ function drawPost(s) {
       li.textContent = x.label + (x.need ? '' : ' (선택)');
       li.className = [x.settled && 'ok', !x.need && 'opt', s.step && s.step.key === x.key && 'now'].filter(Boolean).join(' ');
       // 선택 칸은 조르지 않는다 — 넣고 싶을 때 여기서
-      if (!x.need && !x.settled && !busy) li.append(button('넣기', () => {
+      if (!x.need && x.type === 'photo' && !x.photos.length && !(x.value && x.value.unseen) && x.status !== 'proposed' && !busy
+          || !x.need && x.type !== 'photo' && !x.settled && !busy) li.append(button('넣기', () => {
         say('ai', x.ask);
         openSlot(x, s);
       }));
@@ -273,6 +281,13 @@ function drawRefs(s) {
   }
 }
 
+// 구매자가 글을 열기 전에 보는 하자 표시 — 눈에 띄는 하자만
+function drawBadge(s) {
+  const el = $('badge');
+  el.hidden = !s.badge;
+  if (s.badge) el.textContent = `⚠️ ${s.badge.text} — 다른 곳에 올릴 땐 제목 끝에 "${s.badge.title}"를 붙여 주세요`;
+}
+
 function drawCover(s) {
   const c = s.cover, el = $('cover'), box = $('cover-img');
   const real = c.mode === 'real';
@@ -286,6 +301,7 @@ function drawCover(s) {
     const f = document.createElement('figure');
     f.append(Object.assign(document.createElement('img'), { src, alt: '대표사진' }),
              Object.assign(document.createElement('figcaption'), { textContent: badge }));
+    if (s.badge) f.append(Object.assign(document.createElement('span'), { className: 'defect-badge', textContent: s.badge.text }));
     box.append(f);
   };
   if (real) {
@@ -295,7 +311,7 @@ function drawCover(s) {
   if (c.result) {
     picture(c.result.url, 'AI 이미지');
     if (!c.result.passed) box.append(Object.assign(document.createElement('p'), { className: 'warn',
-      textContent: '자동 검사를 통과하지 못했어요. 실제 사진과 다른 곳이 없는지 꼭 비교해 주세요.' }));
+      textContent: '자동 검사를 통과하지 못했거나 확인하지 못했어요. 실제 사진과 다른 곳이 없는지 꼭 비교해 주세요.' }));
   }
   if (c.can_make) {
     const b = button(c.making ? '만드는 중…' : c.result ? '다시 만들기' : 'AI 로 대표사진 만들기', () => send('대표사진을 만들어 주세요', () => post('act', { do: 'cover' })), 'btn-primary');

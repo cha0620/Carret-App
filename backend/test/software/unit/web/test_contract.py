@@ -7,6 +7,7 @@ FAKE_OUT = {
     "gate_passed": True,
     "item": "hoodie",                 
     "considered": ["stain", "tear"],
+    "photo_check": {"valid": None, "reason": ""},
 }
 
 
@@ -22,6 +23,7 @@ def test_transform_returns_pipeline_result(client, tmp_storage, monkeypatch):
                        json={"file_id": FID, "preset": "studio_white"}).json()
     assert "bubbles" not in body
     assert body["gate_passed"] is True
+    assert body["photo_check"] == {"valid": None, "reason": ""}     # 확인 못 함이 화면까지 간다 (12-23)
 
 
 def test_transform_404(client, tmp_storage):

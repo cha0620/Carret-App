@@ -1,4 +1,4 @@
-"""생성 뒤 검사 — 사진 성립(check_photo) · 관측 신호(DINO · OCR) · 마크 보존 · 개수 · 재생성 표시."""
+"""생성 뒤 검사 — 사진 성립(check_photo) · 관측 신호(DINO · OCR) · 마크 보존 · 개수. 떨어져도 다시 만들지 않는다 (12-23)."""
 import logging
 import re
 import time
@@ -9,14 +9,14 @@ from app.prompts.presets import TEXT_LOCK_MAX_CHARS, prompt_safe, unreadable, te
 from app.services.ai import compositor, detector, embedder
 from app.services.persistence import storage
 from app.services.quality import guards
+from app.util import img_util
 
 from app.services.pipeline.state import (
     LOCAL_OCR_WAIT_S,
     State,
-    VERIFY_ATTEMPTS,
     _OCR_POOL,
+    _VERIFY_POOL,
     _in_background,
-    _with_retry,
 )
 from app.services.pipeline.selection import _pieces
 from app.services.pipeline.generation import _extra_views
@@ -26,7 +26,7 @@ logger = logging.getLogger("carret.pipeline")
 
 def _item_pair(s: State) -> tuple[bytes, bytes] | None:
     """item_dino 가드 입력 — 원본·결과에서 물건만 오려 같은 배경·크기에 놓은 쌍.
-    원본 오리기는 캐시돼 재생성마다 다시 하지 않는다. 오리기 실패는 None — soft 가드라
+    원본 오리기는 캐시된다. 오리기 실패는 None — soft 가드라
     이미 비용 든 생성을 이것 때문에 막지 않는다."""
     try:
         return (compositor.isolate(s["original"], s.get("item_box"), original=True),
@@ -79,14 +79,18 @@ def _local_ocr_check(fut, deadline: float) -> tuple[dict | None, float | None]:
     return (None if g.passed else asdict(g)), g.value
 
 
-# FastAPI 스레드풀(기본 40)과 비슷한 크기 — 작으면 동시 요청이 몰릴 때 check_photo 가
-# 큐에서 기다려 병렬화가 오히려 직렬보다 느려진다.
+PHOTO_UNCHECKED = {"valid": None, "reason": ""}   # 확인 못 함 — 통과가 아니다 (12-23 사용자: "검사를 못했는데 왜 통과를 해")
+
+
 def validate_result(s: State) -> dict:
     """결과가 '제대로 된 사진'인지 VLM 으로 확인 (구도가 잘렸거나 자막/텍스트가 상품을 가리면
-    invalid) — 라우팅(_route_after_validate)이 보고 generate 로 되돌릴지 정한다.
+    invalid). 떨어지거나 확인을 못 해도 다시 만들지 않고 판매자에게 알린다 (12-23).
+    마크 검사(verify)도 여기서 같이 시작한다 — 둘 다 결과 사진만 있으면 되니 서로 기다리지 않게. 결과는 verify 노드가 받는다.
     기다리는 동안 관측 신호(dino_band, 켜져 있으면 로컬 OCR)를 같이 잰다 — 전부 soft 라
     결과를 막지 않는다. 누끼 비교는 그래프 밖(item_signals_and_save)."""
-    photo = _in_background(detector.check_photo, s["result"])   # 스스로 예외를 삼킨다
+    saved = img_util.normalize(s["result"])   # 저장될 모양 그대로 검사한다 — 저장은 아래에서 하므로 먼저 만든다
+    photo = _in_background(detector.check_photo, saved)   # 스스로 예외를 삼킨다
+    marks = _in_background(_run_verify, s, saved, pool=_VERIFY_POOL)
     t0 = time.monotonic()
     # 로컬 OCR — 원본에 글자가 있을 때만 (없으면 비교할 게 없다)
     ocr = (_in_background(_local_ocr_lines, s, pool=_OCR_POOL)
@@ -95,34 +99,20 @@ def validate_result(s: State) -> dict:
         report, dino = _dino_band(s)
         storage.save("result", s["result_name"], s["result"])
     except BaseException:
-        for f in (photo, ocr):
+        for f in (photo, marks, ocr):
             if f is not None:
                 f.cancel()
         raise
     try:
-        # 상한: 큐 대기 + VLM 타임아웃. 넘기면 구도 검사를 못 한 것 — check_photo 의
-        # 기존 실패 정책(개방형, valid=True)과 같게.
+        # 상한: 큐 대기 + VLM 타임아웃. 넘기면 구도 검사를 못 한 것 (통과가 아니다).
         check = photo.result(timeout=settings.vlm_timeout_s + 10)
     except Exception as e:
-        logger.warning(f"[validate_result] check_photo 대기 실패(무시): {e}")
-        check = {"valid": True, "reason": ""}
+        logger.warning(f"[validate_result] check_photo 대기 실패 — 확인 못 함: {e}")
+        check = dict(PHOTO_UNCHECKED)
     ocr_fail, ocr_recall = _local_ocr_check(ocr, t0 + LOCAL_OCR_WAIT_S)
     report = report + ([ocr_fail] if ocr_fail else [])
     return {"photo_check": check, "guard_report": report, "visual_similarity": dino,
-            "ocr_local_recall": ocr_recall}
-
-
-def _route_after_validate(s: State) -> str:
-    check = s.get("photo_check") or {"valid": True}
-    if check.get("valid", True):
-        return "ok"
-    if s.get("gen_attempts", 0) >= settings.max_generate_attempts:
-        logger.info(f"[validate_result] 재생성 한도 소진, 마지막 결과로 진행: "
-              f"{check.get('reason')}")
-        return "ok"
-    logger.info(f"[validate_result] invalid, 재생성 ({s.get('gen_attempts', 0)}/"
-          f"{settings.max_generate_attempts}): {check.get('reason')}")
-    return "retry"
+            "ocr_local_recall": ocr_recall, "verify_job": marks}
 
 
 def score_similarity(s: State) -> dict:
@@ -183,7 +173,7 @@ def _verify_targets(s: State) -> list:
     """verify 체크리스트 = analyze 의 마크 + analyze 가 읽은 글자 (_key_texts 로 고름).
 
     TEXT_LOCK 은 생성 전에 "글자를 지켜라"고 부탁만 한다 — 실제로 지켜졌는지는
-    여기서 게이트에 건다 (뭉개지면 preserved:false → 재생성/배경 교체).
+    여기서 게이트에 건다 (뭉개지면 preserved:false → 탈락).
     detect 가 같은 글자를 print 앵커로 이미 올렸으면 중복으로 넣지 않는다."""
     # 부가품 위 마크는 보지 않는다 (썸네일에서 뺐다). 본구성품의 작은 인쇄(설명서 번호 등)는 "있는지만" (10-05 B)
     targets = [{**a, "loose": True} if a.get("on") == "component" and a.get("size") == "small" else a
@@ -215,31 +205,44 @@ def detail_requests(s: State) -> list[str]:
 
 
 def verify(s: State) -> dict:
-    out = _verify_marks(s)
+    """마크 · 개수 검사. 생성 경로면 validate_result 가 이미 시작했으니 받기만, 아니면(배경 교체 · dev) 여기서 돌린다."""
+    job = s.get("verify_job")
+    if job is None:
+        generated = s.get("mode", "generate") == "generate"      # 배경 교체본은 검사하지 않으니 읽지도 않는다
+        return _run_verify(s, storage.load("result", s["result_name"]) if generated else b"")
+    try:   # 마크 · 없던 글자 · 개수가 이어질 수 있어 호출 상한의 세 배까지
+        return {**job.result(timeout=(settings.vlm_timeout_s + 10) * 3), "verify_job": None}
+    except Exception as e:      # 시간 초과 · 예상 못 한 오류 — 이미 만든 결과를 버리지 않는다
+        job.cancel()
+        logger.warning(f"[verify] 대기 실패 — 확인 못 함: {e!r}")
+        return {"checks": [], "verify_failed": True, "gate_passed": False, "added_text": [], "verify_job": None}
+
+
+def _run_verify(s: State, saved: bytes) -> dict:
+    out = _verify_marks(s, saved)
     # 세트 프롬프트(앱 기본, 10-09)면 개수 게이트도 같이
     if ((settings.count_gate or s.get("clean_prompt") == "set") and s.get("mode", "generate") == "generate"
             and out.get("gate_passed") is not False and _pieces(s, s.get("set_views", 0))):
-        out = {**out, **_count_gate(s, _pieces(s, s.get("set_views", 0)))}
+        out = {**out, **_count_gate(s, _pieces(s, s.get("set_views", 0)), saved)}
     return out
 
 
-def _count_gate(s: State, pieces: list) -> dict:
+def _count_gate(s: State, pieces: list, saved: bytes) -> dict:
     """세트 구성품 개수 게이트 (settings.count_gate, 10-09) — 생성본에서 종류별로 다시 세어 원본과 다르면 탈락.
-    setjson-flash 2차가 설명서 3권으로 늘었는데 마크 · 글자 게이트를 통과했다. 호출이 실패해도 막는다 (10-10)."""
+    setjson-flash 2차가 설명서 3권으로 늘었는데 마크 · 글자 게이트를 통과했다. 못 셌으면 "다름"이 아니라 확인 못 함(verify_failed) — 통과로 치지 않는다 (12-23)."""
     kinds = [k for k, _ in pieces]
     try:
-        got = _with_retry(lambda: detector.count_pieces(
-            s["original"], storage.load("result", s["result_name"]), kinds), "count_pieces", VERIFY_ATTEMPTS)
+        got = detector.count_pieces(s["original"], saved, kinds)
     except Exception as e:
         # 검사를 못 했으면 통과가 아니다 (10-10: 504 로 못 셌는데 카드 복제 · 스티커 지어낸 결과가 채택됐다)
         logger.warning(f"[count_gate] 확인 못 함 — 통과시키지 않음: {e}")
-        return {"count_mismatch": [{"what": "(count check failed)", "want": None, "got": None}], "gate_passed": False}
+        return {"count_mismatch": [], "verify_failed": True, "gate_passed": False}
     diff = [{"what": k, "want": n, "got": g} for (k, n), g in zip(pieces, got) if g != n]
     logger.info(f"[count_gate] {dict(zip(kinds, got))} · 다름 {diff}")
     return {"count_mismatch": diff, **({"gate_passed": False} if diff else {})}
 
 
-def _verify_marks(s: State) -> dict:
+def _verify_marks(s: State, saved: bytes) -> dict:
     checks, gate_passed = [], None
     if s.get("mode", "generate") != "generate":
         # 배경 교체본은 물건 픽셀이 원본이다 — 확인해도 VLM 오판으로 거짓 경고만 붙을 수 있고
@@ -249,67 +252,66 @@ def _verify_marks(s: State) -> dict:
         # 원본 마크 목록이 없으니 보존 여부를 확인할 수 없다 — 생성본은 통과로 치지 않는다
         return {"checks": checks, "gate_passed": False, "verify_failed": False}
     targets = _verify_targets(s)
-    saved = storage.load("result", s["result_name"])
     if targets and settings.verify_combined:
         return _verify_combined(s, saved, targets)
     # 없던 글자 검사는 마크 검사와 서로 기다릴 이유가 없다 — 같이 돌려 VLM 왕복 한 번만큼 줄인다
     added_fut = _in_background(_added_text, s, saved)
     if not targets:
-        added = _added_result(added_fut)
-        return {"checks": checks, "verify_failed": False, "added_text": added,
-                "gate_passed": False if added else gate_passed}
+        return _with_added(checks, gate_passed, _added_result(added_fut))
     try:
-        checks = _with_retry(lambda: detector.verify_and_locate(
-            saved, targets, s.get("item", "object"), strict=True), "verify", VERIFY_ATTEMPTS)
-    except Exception:
-        # 호출 실패(타임아웃·429·장애)는 "보존됨"이 아니다 — 통과로 치지 않는다 (→ 배경 교체).
-        # 결과가 이미 실패라 없던 글자 검사를 기다리지 않는다 (장애 때 배경 교체가 늦어지지 않게)
+        checks = detector.verify_and_locate(saved, targets, s.get("item", "object"), strict=True)
+    except Exception as e:
+        # 호출 실패(타임아웃·429·장애)는 "보존됨"이 아니다 — 통과로 치지 않는다.
+        # 결과가 이미 실패라 없던 글자 검사를 기다리지 않는다
+        logger.warning(f"[verify] 실패 — 확인 못 함: {e}")
         added_fut.cancel()
         return {"checks": [], "verify_failed": True, "gate_passed": False, "added_text": []}
-    added = _added_result(added_fut)
-    return {"checks": checks, "verify_failed": False, "added_text": added,
-            "gate_passed": detector.all_preserved(checks, expected=len(targets)) and not added}
+    return _with_added(checks, detector.all_preserved(checks, expected=len(targets)), _added_result(added_fut))
 
 
 def _verify_combined(s: State, saved: bytes, targets: list) -> dict:
     """verify + added_text 한 호출 (settings.verify_combined, 10-05). 실패 처리는 따로 부를 때와 같다 —
-    마크 판정을 못 받으면 verify_failed, 없던 글자 부분만 깨지면 막지 않는다."""
+    마크 판정이든 없던 글자든 못 받으면 verify_failed."""
     try:
-        checks, added = _with_retry(lambda: detector.verify_combined(
-            s["original"], saved, targets, s.get("item", "object")), "verify_combined", VERIFY_ATTEMPTS)
-    except Exception:
+        checks, added = detector.verify_combined(s["original"], saved, targets, s.get("item", "object"))
+    except Exception as e:
+        logger.warning(f"[verify_combined] 실패 — 확인 못 함: {e}")
         return {"checks": [], "verify_failed": True, "gate_passed": False, "added_text": []}
     if not settings.text_gate:
         added = []   # 없던 글자도 보지 않는다 (10-11) — checks 만
-    if added is None and settings.added_text_gate:
-        # checks 만 성하면 재시도하지 않는다 — 없던 글자는 따로 부를 때처럼 "확인 못 함 = 막지 않음"
-        logger.warning("[verify_combined] added 목록 없음 — 없던 글자 확인 못 함, 막지 않음")
-    added = (added or []) if settings.added_text_gate else []
-    _log_added(added)
-    return {"checks": checks, "verify_failed": False, "added_text": added,
-            "gate_passed": detector.all_preserved(checks, expected=len(targets)) and not added}
+    if not settings.added_text_gate:
+        added = []
+    _log_added(added or [])
+    return _with_added(checks, detector.all_preserved(checks, expected=len(targets)), added)
 
 
-def _added_result(fut) -> list:
-    """덧붙인 검사라 호출이 안 돼도(None) 막지 않는다 — 마크 검사(verify)는 그대로 한다 (10-03 리뷰)."""
+def _with_added(checks: list, gate_passed: bool | None, added: list | None) -> dict:
+    """마크 판정에 없던 글자 결과를 합친다. None 은 확인 못 함 — 통과로 치지 않는다 (12-23)."""
+    return {"checks": checks, "verify_failed": added is None, "added_text": added or [],
+            "gate_passed": False if added is None or added else gate_passed}
+
+
+def _added_result(fut) -> list | None:
+    """없던 글자 검사 결과. 못 했으면 None (확인 못 함)."""
     try:
-        added = fut.result(timeout=(settings.vlm_timeout_s + 10) * VERIFY_ATTEMPTS)
+        added = fut.result(timeout=settings.vlm_timeout_s + 10)
     except Exception as e:
         fut.cancel()
-        logger.warning(f"[added_text] 대기 실패 — 막지 않음: {e}")
-        return []
-    return added or []
+        logger.warning(f"[added_text] 대기 실패 — 확인 못 함: {e}")
+        return None
+    return added
 
 
 def _added_text(s: State, result: bytes) -> list | None:
-    """생성본에 새로 생긴 글자 · 로고 (설정으로 끄면 빈 목록). 호출이 끝내 실패하면 None — "확인 못 함"."""
+    """생성본에 새로 생긴 글자 · 로고 (설정으로 끄면 빈 목록). 호출이 실패하면 None — "확인 못 함"."""
     if not settings.added_text_gate or not settings.text_gate:
         return []
     try:
         others = _extra_views(s)
-        added = _with_retry(lambda: (detector.added_text(s["original"], result, others) if others
-                                     else detector.added_text(s["original"], result)), "added_text", VERIFY_ATTEMPTS)
-    except Exception:
+        added = (detector.added_text(s["original"], result, others) if others
+                 else detector.added_text(s["original"], result))
+    except Exception as e:
+        logger.warning(f"[added_text] 실패 — 확인 못 함: {e}")
         return None
     _log_added(added)
     return added
@@ -318,33 +320,3 @@ def _added_text(s: State, result: bytes) -> list | None:
 def _log_added(added: list) -> None:
     if added:
         logger.info(f"[verify] 없던 글자 · 로고: {[a['what'] for a in added]}")
-
-
-def _route_after_verify(s: State) -> str:
-    """게이트 실패 → 사라지거나 바뀐 마크를 알려주고 1회 재생성 → 그래도 실패면 마지막 결과 + 탈락 기록.
-    배경 교체로 넘어가지 않는다 (10-11 사용자: 생성과 배경 교체는 별개 — 먼저 생성해 보고 얼마나 깨지는지 본다).
-    확인할 기준이 없거나(detect_failed) 확인을 못 했으면(verify_failed) 재생성하지 않는다."""
-    if s.get("gate_passed") is not False or s.get("mode", "generate") != "generate":
-        return "done"
-    if s.get("gate_retried") or s.get("detect_failed") or s.get("verify_failed"):
-        return "done"
-    return "regen"
-
-
-def mark_gate_retry(s: State) -> dict:
-    # 검사 목록 표시([presence only])는 생성 프롬프트에 넣지 않는다 — 글자로 그려졌다 (10-09 qwen3-1009)
-    lost = [prompt_safe(c["what"].replace("[presence only]", "").strip())
-            for c in s.get("checks", []) if not c.get("preserved")]
-    note = ("\n\nIMPORTANT: a previous attempt lost or altered these marks on the "
-            "product: " + "; ".join(f'"{w}"' for w in lost if w) +
-            ". They MUST remain exactly as in the input image.") if lost else ""
-    added = [a["what"] for a in s.get("added_text") or []]
-    if added:
-        # 생긴 글자를 그대로 적지 않는다 — 단어를 쓰면 그걸 다시 그린다 (10-03)
-        note += ("\n\nIMPORTANT: a previous attempt drew marks on the product that are not in the input "
-                 "image. Every surface of the product must look exactly as in the input image.")
-    if s.get("count_mismatch"):
-        logger.warning(f"[gate] 구성품 개수 다름: {s['count_mismatch']}")
-    logger.warning(f"[gate] 실패 → 1회 재생성: 사라짐 {lost} · 새로 생김 {added}")
-    return {"gate_retried": True, "gate_note": note, "gate_added_text": s.get("added_text") or [],
-            "photo_check": None, "count_mismatch": []}

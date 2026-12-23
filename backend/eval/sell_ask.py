@@ -57,7 +57,7 @@ def asked(led: dict, reading: dict, photos: list[str]) -> set[str]:
     led = json.loads(json.dumps(led))
     for f in photos:
         L.apply_reading(led, f, reading[f])
-    return {k for k in required(led) if not L._settled(k, led["entries"][k])}
+    return {k for k in required(led) if not L._settled(led, k)}
 
 
 def score(post: dict, led: dict, reading: dict) -> dict:

@@ -15,12 +15,15 @@ AI 는 사진을 읽어 **제안**만 하고(propose · photo · add_defect), �
   status   empty 아직 없음 · retry 사진이 왔지만 다시 필요 · proposed AI 가 읽음, 판매자 확인 전 ·
            confirmed 확인됨 · unknown 판매자가 모른다고 함 (사실 칸만)
   evidence {"by": "photo", "file_id"} | {"by": "seller"}. 하자가 멀리서 보인 사진은 "wide": true — 근접 사진으로 안 친다
+하자는 세 단계다 (12-23 사용자): 없음 · 사용감 (major=False, 사진은 선택) · 눈에 띄는 하자 (major 이거나 unseen — 구매자가 글을 열기
+전에 badge() 로 알리고, 실제 사진이 없으면 완성되지 않는다. 사진에 안 보이는 고장은 사진 대신 설명). 단계는 AI 가 제안하고 판매자가 정한다.
 """
 from app.services.sell_specs import FACTS, KINDS
 
 GROUP_RANK = {"composition": 3, "defect": 4, "fact": 5}   # 묻는 순서 (어긋남 0 · 제안 1 · 다시 찍기 2 다음)
 UNKNOWN = "unknown"
 TROUBLE = {("power", "켜지지만 문제 있음"), ("power", "안 켜짐"), ("ride", "문제 있음"), ("run", "멈춤 · 문제 있음")}
+NEEDS_WORDS = TROUBLE - {("power", "안 켜짐")}      # 무엇이 문제인지 따로 적어야 하는 답 — "안 켜짐"은 그 자체로 설명이다
 HELP_AFTER = 3   # 같은 사진을 이만큼 다시 찍으면 다른 도움을 준다 (필수 사진은 건너뛰지 않는다, 12-22 사용자)
 POWER_OFF = "안 켜짐"
 SCREEN_KEY = "face:screen"
@@ -96,10 +99,15 @@ def _is_defect(key: str) -> bool:
     return key.startswith("defect:")
 
 
+def _notable(d: dict) -> bool:
+    """눈에 띄는 하자인가 — 안 보이는 고장(작동 문제)도 구매자가 미리 알아야 한다."""
+    return bool(d["major"] or d.get("unseen"))
+
+
 def _spec(led: dict, key: str) -> dict:
     if _is_defect(key) and key in led["entries"]:
         d = led["entries"][key]["value"]
-        return {"key": key, "type": "photo", "group": "defect", "need": True, "label": f"{d['where']} {d['what']}",
+        return {"key": key, "type": "photo", "group": "defect", "need": d["major"] and not d.get("unseen"), "label": f"{d['where']} {d['what']}",
                 "ask": f"{d['where']} {d['what']} 부분을 가까이 찍어 주세요", "why": "하자를 미리 보면 믿고 사요"}
     for f in led["slots"]:
         if f["key"] == key:
@@ -207,19 +215,31 @@ def add_defect(led: dict, where: str, what: str, *, major: bool = False, file_id
             see_again(led, same, file_id, close=close, major=major)
             return same
     elif same:
-        led["entries"][same]["status"] = "confirmed"
-        led["entries"][same]["value"]["major"] |= bool(major)
+        e = led["entries"][same]
+        e["status"] = "confirmed"
+        e.pop("reask", None)
+        e["value"]["major"] |= bool(major)
+        if unseen:      # 무엇이 안 되는지는 적었다. 다만 사진에서 보인 하자를 "안 보인다"로 바꿔 사진을 건너뛰지는 못한다
+            e["told"] = True
+            e["value"]["unseen"] = bool(e["value"].get("unseen") or not e.get("ai"))
         return same
     n = 1 + max([int(k.split(":")[1]) for k in led["entries"] if _is_defect(k)], default=0)
     led["entries"][f"defect:{n}"] = {**_empty(), "value": d, "status": "proposed" if file_id else "confirmed",
-                                     "ai": bool(file_id), "evidence": [_photo_ev(file_id, close)] if file_id else [{"by": "seller"}]}
+                                     "ai": bool(file_id), "ai_major": bool(file_id and major), "evidence": [_photo_ev(file_id, close)] if file_id else [{"by": "seller"}]}
     return f"defect:{n}"
 
 
 def see_again(led: dict, key: str, file_id: str, *, close: bool, major: bool) -> None:
-    """이미 아는 하자를 AI 가 다른 사진에서 또 봤다. 크다고 보면 큰 하자로 올린다 (내리지는 않는다)."""
+    """이미 아는 하자를 AI 가 다른 사진에서 또 봤다. 처음으로 크다고 보면 단계를 다시 묻는다 —
+    판매자가 이미 "사용감"이라고 정한 뒤면 또 묻지 않는다. 내리지는 않는다."""
     e = led["entries"][key]
-    e["value"]["major"] |= bool(major)
+    if major and e["value"].get("unseen"):      # 안 보인다던 고장이 사진에 크게 보였다 — 이제 실제 사진이 필요하다
+        e["value"]["unseen"], e["told"] = False, True
+    if major and not e["value"]["major"] and not e.get("ai_major"):
+        e["value"]["major"] = True
+        if e["status"] == "confirmed":
+            e.update(status="proposed", reask=True)
+    e["ai_major"] = bool(e.get("ai_major") or major)
     e["ai"] = True
     if close:
         photo(led, key, file_id, True)
@@ -293,6 +313,8 @@ def answer(led: dict, key: str, value) -> None:
     if key == "defects":
         if value != "done":
             raise ValueError("하자는 add_defect 로 넣고 끝나면 done")
+        if _unexplained(led):
+            raise ValueError("작동에 문제가 있다고 하셨어요 — 무엇이 문제인지 [사진에 안 보이는 고장]으로 적어 주세요")
         e.update(status="confirmed", value="done", evidence=[{"by": "seller"}])
         return
     v = _value(f, value)
@@ -309,19 +331,22 @@ def answer(led: dict, key: str, value) -> None:
         led["entries"][SCREEN_KEY] = _empty()      # 꺼진 화면 사진은 켜진 화면을 대신하지 못한다
 
 
-def confirm(led: dict, key: str, yes: bool) -> None:
-    """AI 제안에 [맞아요] / [아니에요]."""
+def confirm(led: dict, key: str, yes: bool, major: bool | None = None) -> None:
+    """AI 제안에 [맞아요] / [아니에요]. 하자면 major 로 단계까지 정한다 (None 이면 AI 가 본 단계 그대로)."""
     e = led["entries"][key]
     if e["status"] != "proposed":
         raise ValueError(f"{key} 는 확인할 제안이 없다")
     if yes:
         e["status"] = "confirmed"
+        if _is_defect(key) and major is not None:
+            e["value"]["major"] = major
         if {"by": "seller"} not in e["evidence"]:
             e["evidence"].append({"by": "seller"})
         e.pop("reask", None)
+    elif _is_defect(key) and e.pop("reask", None):      # 하자는 이미 맞다고 했다 — 눈에 띄는 정도는 아니라는 뜻
+        e["status"], e["value"]["major"] = "confirmed", False
     elif _is_defect(key):
-        led["denied"].append(e["value"])
-        del led["entries"][key]
+        _deny(led, key)
     elif e.pop("reask", None):      # 경고만 아니라고 했다
         e["rejected"].append(e["note"])
         e.update(status="confirmed", note="")
@@ -329,13 +354,20 @@ def confirm(led: dict, key: str, yes: bool) -> None:
         led["entries"][key] = {**_empty(), "rejected": [*e["rejected"], e["value"]]}
 
 
+def _deny(led: dict, key: str) -> None:
+    """아니라고 한 하자로 옮긴다. AI 가 크게 본 적이 있으면 크다고 남긴다 (cover_mode 가 생성으로 가리지 않게)."""
+    e = led["entries"].pop(key)
+    led["denied"].append({**e["value"], "major": bool(e["value"]["major"] or e.get("ai_major"))})
+
+
 def remove_defect(led: dict, key: str) -> None:
     """판매자가 잘못 적은 하자를 지운다. AI 가 사진에서 본 것이면 아니라고 한 것으로 남긴다."""
     if not _is_defect(key) or key not in led["entries"]:
         raise ValueError("그 하자가 없어요")
-    e = led["entries"].pop(key)
-    if e.get("ai"):
-        led["denied"].append(e["value"])
+    if led["entries"][key].get("ai"):
+        _deny(led, key)
+    else:
+        del led["entries"][key]
 
 
 def drop_photo(led: dict, file_id: str) -> None:
@@ -357,10 +389,22 @@ def _has_photo(e: dict) -> bool:
     return any(x["by"] == "photo" and not x.get("wide") for x in e["evidence"])
 
 
-def _settled(key: str, e: dict) -> bool:
+def _unexplained(led: dict) -> bool:
+    """작동에 문제가 있다고만 하고 무엇이 문제인지는 아직 안 적었다."""
+    ent = led["entries"]
+    said = any(ent.get(k, {}).get("status") == "confirmed" and ent[k]["value"] == v for k, v in NEEDS_WORDS)
+    return said and not any(_is_defect(k) and (e["value"].get("unseen") or e.get("told")) for k, e in ent.items())
+
+
+def _settled(led: dict, key: str) -> bool:
+    e = led["entries"][key]
     if e["conflict"] or e["status"] not in ("confirmed", "unknown"):
         return False
-    return _has_photo(e) or bool(e["value"].get("unseen")) if _is_defect(key) else True      # 하자는 가까이 찍은 사진까지
+    if key == "defects":
+        return not _unexplained(led)
+    if _is_defect(key):       # 눈에 띄는 하자는 가까이 찍은 사진까지, 사용감은 사진 없이도
+        return _has_photo(e) or bool(e["value"].get("unseen")) or not e["value"]["major"]
+    return True
 
 
 def _required(led: dict) -> list[str]:
@@ -369,7 +413,7 @@ def _required(led: dict) -> list[str]:
 
 def missing(led: dict) -> list[str]:
     """완성하려면 남은 칸 — 필수, 그리고 선택이라도 확인을 기다리는 것 (제안 · 충돌)."""
-    req = [k for k in _required(led) if not _settled(k, led["entries"][k])]
+    req = [k for k in _required(led) if not _settled(led, k)]
     return req + [k for k, e in led["entries"].items() if k not in req and (e["status"] == "proposed" or e["conflict"])]
 
 
@@ -396,8 +440,14 @@ def next_step(led: dict) -> dict | None:
     if e["conflict"]:
         a, b = e["value"], e["conflict"]["value"]
         return {**step, "do": "choose", "options": [a, b], "ask": f"{f['label']}: 답하신 값은 {a}, 사진에는 {b}(으)로 보여요. 어느 쪽이 맞나요?"}
+    if e["status"] == "proposed" and _is_defect(key):      # 하자는 맞는지와 단계를 한 번에 묻는다
+        d, again = e["value"], bool(e.get("reask"))
+        ask = (f"{f['label']}{_josa(f['label'], '이', '가')} 다른 사진에서는 더 커 보여요. 어느 정도인가요?" if again else
+               f"사진에서 {f['label']}{_josa(f['label'], '으로', '로')} 보여요. 맞다면 어느 정도인가요?")
+        return {**step, "do": "confirm_defect", "major": d["major"], "again": again, "ask": ask,
+                "why": "눈에 띄는 하자는 구매자가 글을 열기 전에 알 수 있게 표시하고 실제 사진을 붙여요"}
     if e["status"] == "proposed":
-        what = f["label"] if _is_defect(key) else f"{f['label']} {e['value']}"
+        what = f"{f['label']} {e['value']}"
         return {**step, "do": "confirm", "options": ["맞아요", "아니에요"], "ask": f"사진에서 {what}{_josa(what, '으로', '로')} 보여요." + (f" 이런 안내도 있어요: {e['note']}." if e["note"] else "") + " 맞나요?"}
     if f["type"] == "photo":
         if e["reason"]:
@@ -406,18 +456,20 @@ def next_step(led: dict) -> dict | None:
         return {**step, "do": "photo", "help": e["tries"] >= HELP_AFTER, "can_say_off": off}
     if f.get("can_unknown"):
         step["options"].append("몰라요")
+    if key == "defects" and _unexplained(led):
+        return {**step, "do": "answer", "explain": True, "ask": "작동에 문제가 있다고 하셨어요. 어디가 어떻게 안 되는지 적어 주세요 (예: 스피커 · 소리 안 남)"}
     return {**step, "do": "answer"}
 
 
 def progress(led: dict) -> tuple[int, int]:
     req = _required(led)
-    return sum(_settled(k, led["entries"][k]) for k in req), len(req)
+    return sum(_settled(led, k) for k in req), len(req)
 
 
 def cover_mode(led: dict) -> str:
     """대표사진 만드는 법 — 큰 하자가 있으면 생성하지 않고 실제 사진 (real), 아니면 생성 (generate).
-    판매자가 아니라고 한 큰 하자도 real: 사진에 보인 것을 생성으로 가리지 않는다."""
-    major = any(e["value"]["major"] for k, e in led["entries"].items() if _is_defect(k)) or any(d["major"] for d in led["denied"])
+    판매자가 아니라고 했거나 사용감이라고 낮춘 큰 하자도 real: 사진에 보인 것을 생성으로 가리지 않는다."""
+    major = any(e["value"]["major"] or e.get("ai_major") for k, e in led["entries"].items() if _is_defect(k)) or any(d["major"] for d in led["denied"])
     return "real" if major else "generate"
 
 
@@ -433,6 +485,18 @@ def cover_photos(led: dict) -> list[str]:
         if n:
             return sorted(n, key=lambda k: -n[k])[:3]      # 같은 수면 칸 순서 (sorted 는 순서를 지킨다)
     return []
+
+
+def badge(led: dict) -> dict | None:
+    """구매자가 글을 열기 전에 보는 하자 표시 (12-23 사용자) — 눈에 띄는 하자만, 무엇인지까지.
+    text 는 Carret 목록의 사진 위 배지, title 은 밖(당근 등)에 올릴 때 제목 뒤에 붙이는 말. 판매자가 확인한 것만."""
+    ent = led["entries"]
+    what = ["전원 안 켜짐"] if _power_off(led) else []
+    what += [f"{e['value']['where']} {e['value']['what']}" for k, e in ent.items()
+             if _is_defect(k) and e["status"] == "confirmed" and _notable(e["value"])]
+    if not what and any(ent.get(k, {}).get("status") == "confirmed" and ent[k]["value"] == v for k, v in TROUBLE):
+        what = ["작동 문제"]
+    return {"text": "하자 있음 · " + " · ".join(what), "title": f"({', '.join(what)})"} if what else None
 
 
 def notes(led: dict) -> list[str]:
@@ -463,7 +527,7 @@ def lines(led: dict) -> list[dict]:
     defects = [(k, e) for k, e in led["entries"].items() if _is_defect(k)]
     out += [{"key": k, "text": f"{e['value']['where']}: {e['value']['what']}" if e["value"].get("unseen") else
              f"{e['value']['where']}에 {e['value']['what']}{_josa(e['value']['what'], '이', '가')} 있어요.", "evidence": e["evidence"]}
-            for k, e in defects if _settled(k, e)]
+            for k, e in defects if _settled(led, k)]
     done = led["entries"].get("defects", {})
     # "하자 없음" 은 판매자가 없다고 했고, AI 가 본 것도 없을 때만 (작동 문제도 하자다)
     trouble = any(led["entries"].get(k, {}).get("value") == v for k, v in TROUBLE)

@@ -1,5 +1,4 @@
 """app.core.vlm.get_client — 프로세스 공용 Gemini 클라이언트 (lru_cache maxsize=1)
-+ retryable(e) — VLM 호출 실패 중 다시 시도할 가치가 있는 것.
 
 실제 네트워크 없이 `google.genai.Client` 생성자를 가짜로 바꿔 인자(api_key, 타임아웃 ms)
 와 캐시(생성자 1회)만 확인한다. 캐시가 테스트 사이에 새지 않게 앞뒤로 cache_clear.
@@ -8,7 +7,6 @@ import inspect
 
 import pytest
 from google import genai
-from google.genai import errors
 from pydantic import ValidationError
 
 from app.core import vlm
@@ -74,22 +72,3 @@ def test_callers_import_shared_get_client_not_genai(mod_path):
     src = inspect.getsource(mod)
     assert "from app.core.vlm import get_client" in src
     assert "genai.Client(" not in src
-
-
-# ── retryable(e) ────────────────────────────────
-def _client_error(code):
-    return errors.ClientError(code, {"error": {"code": code, "message": "m", "status": "S"}})
-
-
-def _server_error(code):
-    return errors.ServerError(code, {"error": {"code": code, "message": "m", "status": "S"}})
-
-
-@pytest.mark.parametrize("err,expected", [
-    (_client_error(429), True),             # 한도 초과 — 잠깐 쉬면 풀린다
-    (_client_error(400), False),            # 요청 자체가 틀림 — 다시 해도 같다
-    (_client_error(403), False),])
-def test_retryable(err, expected):
-    assert vlm.retryable(err) is expected
-
-

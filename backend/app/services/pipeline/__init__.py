@@ -3,17 +3,17 @@
     load → analyze → plan ─┬─ 생성:     generate → validate_result → score_similarity → verify ─┐
                            └─ 배경 교체: composite (원본 물건 픽셀 + 새 배경)                   ┴→ save_inspect → finalize
 
-생성과 배경 교체는 판매자가 고르는 별개 기능이다 (user_mode, 10-11). 생성은 검사에서 떨어져도 1회 재생성 뒤
-마지막 결과를 탈락 기록과 함께 내보내고, 배경 교체는 [배경만 바꾸기]를 골랐을 때만 한다. 생성 전에 배경 교체로 보내던
+생성과 배경 교체는 판매자가 고르는 별개 기능이다 (user_mode, 10-11). 생성도 VLM 호출도 한 번만 한다 (12-23) —
+검사에서 떨어지면 결과를 탈락 기록과 함께 내보내고 다시 만들지는 판매자가 정한다. 검사를 못 했으면 통과가 아니라 "확인 못 함". 배경 교체는 [배경만 바꾸기]를 골랐을 때만 한다. 생성 전에 배경 교체로 보내던
 판단(잘림 · 겹침 · 여러 개 · 사용감 · 문서 · 내부 · 글자)은 지웠다 — 먼저 생성해 보고 얼마나 깨지는지 본다 (10-11).
 
 파일 지도 (읽는 순서):
-    state.py      State · 재시도 · 백그라운드 실행
+    state.py      State · 백그라운드 실행
     analysis.py   원본 분석(analyze) · 게시글 구성품 캐시
     selection.py  팔 물건 고르기 · 세트 구성품 세기
     routing.py    갈림길 — 생성 / 배경 교체
     generation.py 정답 구도 · 프롬프트 조립 · generate
-    checks.py     생성 뒤 검사 — 사진 성립 · 마크 보존 · 개수 · 재생성
+    checks.py     생성 뒤 검사 — 사진 성립 · 마크 보존 · 개수
     composite.py  배경 교체 · 원본 그대로
     results.py    inspect · 성적표(eval · dev) · 누끼 비교 · DB 기록
     graph.py      그래프 조립 · run_transform

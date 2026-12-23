@@ -164,7 +164,7 @@ def _level(data: dict, key: str, allowed: tuple, default: str) -> str:
 def _text(v) -> str:
     """VLM 응답 값 → 프롬프트에 다시 넣어도 되는 문자열. null 은 "" ("None" 문자열이 되면
     빈 값 제외 규칙을 빠져나간다), 개행·따옴표·길이는 prompt_safe 로 — analyze 의 마크는 사진 속
-    글자를 거의 그대로 옮긴 것이라 verify 프롬프트·gate_note 에 들어갈 때 지시문처럼 읽히면 안 된다."""
+    글자를 거의 그대로 옮긴 것이라 verify 프롬프트에 들어갈 때 지시문처럼 읽히면 안 된다."""
     return "" if v is None else prompt_safe(v)
 
 
@@ -369,7 +369,7 @@ def analyze(image_bytes: bytes) -> dict:
     반환: {"item", "considered", "anchors"(아이덴티티 마크만, category="print"), "item_box",
            "photo_type", "wear_level", "watermark", "text_level", "item_count",
            "objects"(사진 속 물건 [{what, box, for_sale}] — 사용자가 팔 물건을 고른다), "item_texts"}
-    하자는 목록으로 뽑지 않고 wear_level 로만 본다 (plan 이 heavy 면 생성 전 배경 교체).
+    하자는 목록으로 뽑지 않고 wear_level 로만 본다.
     응답에 marks 목록이 없으면(깨진 JSON → {}) 예외 — 빈 목록을 "지킬 게 없음"으로 읽으면
     검증 없이 통과한다 (detect strict 와 같은 이유). 모르는 분류 값은 보수적인 쪽으로:
     photo_type=product(생성 경로 — 예전 동작. 없는 필드면 로그가 남아 옛 프롬프트가 보인다),
@@ -451,7 +451,7 @@ def _count(v) -> int:
 
 def verify_and_locate(image_bytes, anchors, item="object", *, strict: bool = False) -> list:
     """결과 → 보존 여부 + 결과 좌표.
-    strict=True (파이프라인 게이트): 깨진 응답({})을 "전부 사라짐"(→ 재생성)이 아니라
+    strict=True (파이프라인 게이트): 깨진 응답({})을 "전부 사라짐"이 아니라
     호출 실패로 올린다 — 호출부가 "검증 불가"로 다루게."""
     data = _call(image_bytes, P.verify_prompt(anchors, item), "verify")
     if strict and not (isinstance(data, dict) and isinstance(data.get("checks"), list)):
@@ -506,18 +506,21 @@ def _parse_texts(raw) -> list[dict]:
 
 def check_photo(image_bytes: bytes) -> dict:
     """생성 결과가 '제대로 된 사진'인가 — 구도가 잘렸거나 자막/텍스트로 상품이
-    가려졌으면 invalid (재생성 게이트). 실패 시 개방형 폴백(valid=True) — VLM
-    장애로 정상 생성물까지 재생성 루프에 태우지 않기 위함."""
+    가려졌으면 valid=False. 호출이 실패하거나 응답에 판정이 없으면 valid=None (확인 못 함) —
+    통과로 치지 않는다 (12-23)."""
     try:
         data = _call(image_bytes, P.check_photo_prompt(), "check_photo")
+        valid = {"true": True, "false": False}.get(str(data.get("valid")).strip().lower())
+        if valid is None:      # 없거나 "unknown" 같은 답 — 판정이 아니다
+            raise ValueError(f"응답에 valid 판정 없음: {str(data)[:200]}")
         return {
-            "valid": _as_bool(data.get("valid", True)),
+            "valid": valid,
             "reason": str(data.get("reason", "")).strip(),
             **_confidence(data),
         }
     except Exception as e:
-        logger.warning(f"[check_photo] 실패(무시): {e}")
-        return {"valid": True, "reason": ""}
+        logger.warning(f"[check_photo] 실패 — 확인 못 함: {e}")
+        return {"valid": None, "reason": ""}
 
 
 def _confidence(d: dict) -> dict:
@@ -601,7 +604,7 @@ def added_text(original: bytes, result: bytes, others: list[bytes] | None = None
 
 def verify_combined(original: bytes, result: bytes, anchors: list, item: str = "object") -> tuple[list, list]:
     """verify_and_locate(strict) + added_text 를 한 호출로 (10-05). 반환: (checks, added).
-    checks 가 깨지면 예외 (= verify 실패). added 만 깨지면 None — 따로 부를 때처럼 막지 않는다."""
+    checks 가 깨지면 예외 (= verify 실패). added 만 깨지면 None (없던 글자는 확인 못 함)."""
     data = _call_pair(original, result, P.verify_combined_prompt(anchors, item), "verify_combined")
     if not isinstance(data, dict) or not isinstance(data.get("checks"), list):
         raise ValueError(f"verify_combined: 응답에 checks 목록 없음: {str(data)[:200]}")
@@ -612,7 +615,7 @@ def verify_combined(original: bytes, result: bytes, anchors: list, item: str = "
 
 def count_pieces(original: bytes, result: bytes, kinds: list[str]) -> list[int]:
     """생성본에 보이는 구성품 종류별 개수 (10-09, VLM 1회 · 두 장). kinds 순서대로 정수 목록.
-    응답이 깨지면 예외 — 호출부가 "확인 못 함 = 막지 않음"으로."""
+    응답이 깨지면 예외 — 호출부가 "확인 못 함"(verify_failed)으로."""
     data = _call_pair(original, result, P.count_pieces_prompt(kinds), "count_pieces")
     counts = data.get("counts") if isinstance(data, dict) else None
     if not isinstance(counts, list) or len(counts) != len(kinds):

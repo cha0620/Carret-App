@@ -23,7 +23,7 @@ def _filled():
     L.propose(led, "battery", "76%", "p6")
     L.confirm(led, "battery", True)
     L.answer(led, "repair", "없음")
-    L.add_defect(led, "모서리", "찍힘", file_id="p5", close=True)
+    L.add_defect(led, "모서리", "찍힘", file_id="p5", close=True)      # 사용감 — 사진은 선택
     L.confirm(led, "defect:1", True)
     L.answer(led, "defects", "done")
     return led
@@ -94,9 +94,11 @@ def test_unknown_is_an_honest_answer_but_not_for_model():
         L.answer(led, "model", L.UNKNOWN)
 
 
-def test_seller_defect_needs_close_up():
+def test_notable_defect_needs_close_up_but_wear_does_not():
     led = _filled()
-    k = L.add_defect(led, "뒷면", "금")
+    L.add_defect(led, "옆면", "잔흠집")
+    assert L.ready(led) and L.badge(led) is None and "잔흠집" in _text(led)
+    k = L.add_defect(led, "뒷면", "금", major=True)
     s = L.next_step(led)
     assert s["key"] == k and s["do"] == "photo" and "뒷면 금" in s["ask"]
     assert "금" not in _text(led)
@@ -127,8 +129,19 @@ def test_dropping_photo_keeps_what_the_seller_confirmed():
     led = _filled()
     L.drop_photo(led, "p6")
     assert led["entries"]["battery"]["status"] == "confirmed" and led["entries"]["battery"]["evidence"] == [{"by": "seller"}]
-    L.drop_photo(led, "p5")            # 하자는 남고 근접 사진만 다시 필요
-    assert L.next_step(led)["key"] == "defect:1"
+    L.drop_photo(led, "p5")            # 사용감은 사진이 없어도 남는다
+    assert L.ready(led) and "찍힘" in _text(led)
+
+
+def test_dropping_close_up_of_a_notable_defect_asks_for_it_again():
+    led = _filled()
+    k = L.add_defect(led, "화면", "깨짐", major=True, file_id="p8", close=True)
+    L.confirm(led, k, True)
+    assert L.ready(led)
+    L.drop_photo(led, "p8")
+    s = L.next_step(led)
+    assert not L.ready(led) and s["key"] == k and s["do"] == "photo"
+    assert L.badge(led)["title"] == "(화면 깨짐)"              # 사진을 빼도 하자 표시는 남는다
 
 
 def test_every_line_has_evidence_and_ledger_is_json():
@@ -211,8 +224,10 @@ def test_dead_phone_is_not_asked_for_a_lit_screen():
 def test_defect_seen_from_afar_needs_close_up_after_confirm():
     led = _filled()
     k = L.add_defect(led, "뒷면", "긁힘", file_id="p4")
-    assert L.next_step(led)["do"] == "confirm"
-    L.confirm(led, k, True)
+    s = L.next_step(led)
+    assert s["do"] == "confirm_defect" and s["major"] is False
+    assert L.badge(led) is None                               # 판매자가 확인하기 전엔 표시하지 않는다
+    L.confirm(led, k, True, major=True)                       # AI 는 사용감, 판매자는 눈에 띈다고
     assert not L.ready(led) and "긁힘" not in _text(led) and L.next_step(led)["do"] == "photo"
     L.photo(led, k, "p9", True)
     assert L.ready(led) and "뒷면에 긁힘" in _text(led)
@@ -265,7 +280,10 @@ def test_defect_can_grow_but_far_photo_is_not_a_close_up():
     led = _filled()
     L.add_defect(led, "뒷면", "긁힘")
     L.apply_reading(led, "p8", {"fits": [_fit("defect:2")], "defects": [{"same": "defect:2", "close": False, "major": True}]}, asked="defect:2")
-    assert not L.ready(led) and L.cover_mode(led) == "real"
+    s = L.next_step(led)
+    assert s["do"] == "confirm_defect" and s["again"] and s["major"] and L.cover_mode(led) == "real"
+    L.confirm(led, "defect:2", True, major=True)
+    assert not L.ready(led)
     assert "가까이 보이지 않아요" in L.next_step(led)["ask"]
     got = L.apply_reading(led, "p9", {"defects": [{"same": "defect:2", "close": True}]}, asked="defect:2")
     assert got["asked_ok"] and L.ready(led)
@@ -276,7 +294,12 @@ def test_defect_can_grow_but_far_photo_is_not_a_close_up():
 def test_trouble_is_never_written_next_to_no_defect():
     led = L.new("phone")
     L.answer(led, "power", "켜지지만 문제 있음")
+    with pytest.raises(ValueError):                           # 무엇이 문제인지 적기 전엔 끝낼 수 없다
+        L.answer(led, "defects", "done")
+    assert L.badge(led)["text"] == "하자 있음 · 작동 문제"
+    L.add_defect(led, "스피커", "소리 안 남", unseen=True)
     L.answer(led, "defects", "done")
+    assert L.badge(led) == {"text": "하자 있음 · 스피커 소리 안 남", "title": "(스피커 소리 안 남)"}
     assert "하자는 없어요" not in _text(led)
 
 
@@ -325,3 +348,61 @@ def test_new_warning_on_an_answered_value_is_asked_once():
     L.confirm(led, "battery", False)
     L.propose(led, "battery", 76, "p8", "정품 확인 불가")
     assert L.ready(led) and "76%예요." in _text(led)
+
+
+def test_changed_power_answer_reopens_a_finished_post():
+    led = _filled()
+    L.answer(led, "power", "켜지지만 문제 있음")
+    assert not L.ready(led)
+    s = L.next_step(led)
+    assert s["key"] == "defects" and s["explain"]
+    L.answer(led, "power", "안 켜짐")                          # 그 자체로 설명 — 화면 사진만 다시
+    assert L.badge(led)["title"] == "(전원 안 켜짐)" and "defects" not in L.missing(led)
+
+
+def test_seller_sets_level_and_is_asked_about_growth_only_once():
+    led = _filled()
+    k = L.add_defect(led, "화면", "금", major=True, file_id="p1")
+    L.confirm(led, k, True, major=False)                      # AI 는 눈에 띈다고, 판매자는 사용감이라고
+    assert L.ready(led) and L.badge(led) is None
+    assert L.cover_mode(led) == "real"                        # 낮춰도 생성으로 가리지 않는다
+    L.see_again(led, k, "p8", close=False, major=True)
+    assert L.ready(led)                                       # 이미 정한 단계는 또 묻지 않는다
+
+
+def test_growth_denied_keeps_the_defect_as_wear():
+    led = _filled()
+    L.see_again(led, "defect:1", "p8", close=False, major=True)
+    assert L.next_step(led)["again"]
+    L.confirm(led, "defect:1", False)
+    assert L.ready(led) and led["entries"]["defect:1"]["value"]["major"] is False and led["denied"] == []
+
+
+def test_lowered_then_removed_defect_still_uses_real_photo():
+    led = _filled()
+    k = L.add_defect(led, "화면", "금", major=True, file_id="p1")
+    L.confirm(led, k, True, major=False)
+    L.remove_defect(led, k)
+    assert L.cover_mode(led) == "real"
+
+
+def test_unseen_trouble_seen_in_a_photo_needs_the_photo():
+    led = _filled()
+    L.answer(led, "power", "켜지지만 문제 있음")
+    k = L.add_defect(led, "화면", "줄 감", unseen=True)
+    assert L.ready(led)
+    L.see_again(led, k, "p8", close=False, major=True)
+    L.confirm(led, k, True, major=True)
+    assert L.next_step(led)["key"] == k and L.next_step(led)["do"] == "photo"
+    L.add_defect(led, "화면", "줄 감", unseen=True)          # 다시 "안 보인다"고 적어 건너뛸 수 없다
+    assert not L.ready(led)
+    L.photo(led, k, "p9", True)
+    assert L.ready(led)                                       # 무엇이 안 되는지는 이미 적었다
+
+
+def test_same_defect_written_again_as_unseen_explains_the_trouble():
+    led = _filled()
+    k = L.add_defect(led, "스피커", "소리 안 남", major=True)
+    L.answer(led, "power", "켜지지만 문제 있음")
+    assert L.add_defect(led, "스피커", "소리 안 남", unseen=True) == k
+    assert L.ready(led)

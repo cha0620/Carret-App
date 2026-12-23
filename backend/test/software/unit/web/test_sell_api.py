@@ -73,11 +73,11 @@ def test_full_flow_ready_with_evidence(client):
     for k, v in [("model", "아이폰 13"), ("storage", "128GB"), ("power", "정상 작동"),
                  ("battery", "87"), ("repair", "없음")]:
         assert _act(client, sid, do="answer", key=k, value=v).status_code == 200
-    _act(client, sid, do="defect", where="뒷면", what="흠집")
+    _act(client, sid, do="defect", where="뒷면", what="깨짐", major=True)
     v = _act(client, sid, do="defects_done").json()
     assert v["ready"] is False                      # 하자 근접 사진 전
     v, _ = _up_ok(client, sid, "defect:1")
-    assert v["ready"] is True
+    assert v["ready"] is True and v["badge"] == {"text": "하자 있음 · 뒷면 깨짐", "title": "(뒷면 깨짐)"}
     by_key = {line["key"]: line for line in v["lines"]}
     assert by_key["battery"]["evidence"] == [{"by": "seller"}]
     assert any(e["by"] == "photo" for line in v["lines"] for e in line["evidence"])
@@ -173,11 +173,26 @@ def test_reader_fills_and_proposes(client, reader):
     v = _up(client, sid, BACK).json()
     assert reader["calls"][0]["sketch"] == b"png" and BACK in reader["calls"][0]["slots"]
     assert next(s for s in v["slots"] if s["key"] == BACK)["settled"] and "확인했어요" in v["message"]
-    assert v["step"]["do"] == "confirm" and v["step"]["file_id"] in v["photos"]
+    assert v["step"]["do"] == "confirm_defect" and v["step"]["file_id"] in v["photos"]
     v = _act(client, sid, do="confirm", key="defect:1", yes=False).json()
     assert v["message"] == "" and v["step"]["key"] == FRONT
     _up(client, sid, FRONT)
     assert reader["calls"][1]["defects"] == [{"key": "denied", "where": "뒷면", "what": "긁힘", "major": False, "unseen": False}]
+
+
+@pytest.mark.parametrize("ai,body,badge", [
+    (True, {}, True),                                      # major 를 안 보내면 AI 가 본 단계 그대로
+    (True, {"major": False}, False),                       # 판매자가 사용감으로 낮춘다
+    (False, {"major": True}, True),                        # 판매자가 눈에 띄는 하자로 올린다
+])
+def test_confirm_defect_level_reaches_badge(client, reader, ai, body, badge):
+    reader["out"] = {"fits": [{"slot": BACK, "ok": True, "reason": ""}],
+                     "defects": [{"same": None, "where": "뒷면", "what": "긁힘", "major": ai, "close": True}]}
+    sid = _start(client)
+    v = _up(client, sid, BACK).json()
+    assert v["step"]["major"] is ai and v["badge"] is None      # 확인 전에는 표시하지 않는다
+    v = _act(client, sid, do="confirm", key="defect:1", yes=True, **body).json()
+    assert bool(v["badge"]) is badge
 
 
 def test_reader_failure_changes_nothing_and_falls_back_to_seller(client, reader):
@@ -238,6 +253,16 @@ def test_cover_job_survives_reload_and_belongs_to_its_inputs(client, jobs):
     assert v["cover"]["result"] is None                                           # 구도가 바뀌면 옛 대표사진은 안 쓴다
 
 
+@pytest.mark.parametrize("gate,valid,passed", [(True, True, True), (True, False, False), (True, None, False), (False, True, False)])
+def test_cover_passes_only_when_both_checks_passed(client, jobs, gate, valid, passed):
+    sid, fid, _ = _complete(client)
+    _act(client, sid, do="cover")
+    job = sell.items._load(sid)["sell"]["cover_job"]["id"]
+    sell.progress.finish(job, result={"result_url": f"/storage/result/{fid}_x.jpg", "gate_passed": gate,
+                                      "photo_check": {"valid": valid, "reason": ""}})
+    assert client.get(f"/api/sell/{sid}").json()["cover"]["result"]["passed"] is passed
+
+
 def test_cover_not_before_ready_and_lost_job_is_told(client, jobs):
     assert _act(client, _start(client), do="cover").status_code == 400 and not jobs
     sid, _, _ = _complete(client)
@@ -260,3 +285,25 @@ def test_mpo_phone_photo_and_optional_reject_reason(client, reader):
 def test_major_defect_never_offers_generation(client):
     _, fid, v = _complete(client, major=True)
     assert v["ready"] and v["cover"] == {"mode": "real", "photos": [fid], "can_make": False, "making": False, "result": None}
+
+
+def test_far_photo_is_shown_when_asking_but_not_offered_as_close_up(client, reader):
+    sid = _start(client)
+    v = _up(client, sid, FRONT).json()
+    if v["step"]["do"] == "photo_check":
+        v = _act(client, sid, do="photo_check", file_id=v["step"]["file_id"], yes=True).json()
+    _act(client, sid, do="defect", where="뒷면", what="금")
+    reader["out"] = {"fits": [{"slot": BACK, "ok": True, "reason": ""}],
+                     "defects": [{"same": "defect:1", "where": "뒷면", "what": "금", "major": True, "close": False}]}
+    v = _up(client, sid, BACK).json()
+    far = max(v["photos"], key=lambda f: v["photos"][f]["no"])
+    assert v["step"]["again"] and v["step"]["file_id"] == far       # 새로 크게 보인 사진을 보여 준다
+    led = sell.items._load(sid)["sell"]["led"]
+    for k, e in led["entries"].items():                             # 다른 칸은 다 찼다고 하고 근접 사진만 남긴다
+        if k != "defect:1":
+            e.update(status="confirmed", value=e["value"] or "x", reason="")
+    item = sell.items._load(sid)
+    item["sell"]["led"] = led
+    sell.items._save(item)
+    v = _act(client, sid, do="confirm", key="defect:1", yes=True, major=True).json()
+    assert v["step"]["do"] == "photo" and far not in v["step"]["reuse"] and v["step"]["reuse"]

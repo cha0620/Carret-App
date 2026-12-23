@@ -1043,7 +1043,7 @@ function askMulti(n) {
 // 검사가 끝나면 showResult 가 진짜 결과 · 배지로 바꾼다. 검사 전엔 확정 · 칠하기를 숨긴다
 const STAGE_TEXT = {
   queued: '시작하는 중...', preparing: '준비하는 중...', analyzing: '원본 사진 살펴보는 중...', generating: 'AI로 정리하는 중...',
-  checking: '먼저 보여드려요 — 원본과 같은지 검사하는 중...', regenerating: '검사에서 다른 점이 보여 다시 만드는 중...',
+  checking: '먼저 보여드려요 — 원본과 같은지 검사하는 중...',
   composite: '배경 바꾸는 중...',
 };
 const POLL_MS = 1500;
@@ -1067,15 +1067,6 @@ async function waitTransformJob(jobId) {
     if (j.preview_url && j.preview_url !== shown) {
       shown = j.preview_url;
       showPreview(j);
-    } else if (shown && !j.preview_url) {
-      // 검사에 떨어진 생성본은 서버가 내렸다 (다시 만들기 · 배경 교체) — 화면에서도 내린다
-      shown = '';
-      hidePreview();
-      gateBadge.hidden = false;
-      gateBadge.textContent = j.stage === 'composite'
-        ? '🔁 검사에서 원본과 다른 점이 보여 배경만 바꾸는 중이에요'
-        : '🔁 검사에서 원본과 다른 점이 보여 다시 만드는 중이에요';
-      gateBadge.style.color = '#b9770e';
     }
     await new Promise(r => setTimeout(r, POLL_MS));
   }
@@ -1087,7 +1078,7 @@ function showPreview(j) {
   afterImg.src = j.preview_url;
   afterImg.hidden = false;
   gateBadge.hidden = false;
-  gateBadge.textContent = `🔎 검사 중이에요 — 아직 확정 전이에요${j.attempt > 1 ? ` (${j.attempt}번째로 만든 사진)` : ''}`;
+  gateBadge.textContent = '🔎 검사 중이에요 — 아직 확정 전이에요';
   gateBadge.style.color = '#5d6d7e';
   document.getElementById('final-btn').hidden = true;
   document.getElementById('inpaint-link').hidden = true;

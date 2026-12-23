@@ -11,10 +11,7 @@ from app.services.pipeline.analysis import analyze, load
 from app.services.pipeline.routing import _route_after_plan, plan
 from app.services.pipeline.generation import generate
 from app.services.pipeline.checks import (
-    _route_after_validate,
-    _route_after_verify,
     detail_requests,
-    mark_gate_retry,
     score_similarity,
     validate_result,
     verify,
@@ -37,7 +34,7 @@ logger = logging.getLogger("carret.pipeline")
 
 # ── 조립 ─────────────────────────────────────────
 def build(*, dev: bool = False):
-    """dev=True: generate 를 use_provided 로 바꾸고 재생성·배경 교체 루프를 뺀 그래프.
+    """dev=True: generate 를 use_provided 로 바꾸고 배경 교체를 뺀 그래프.
     앞단(load → analyze → plan)과 뒷단 노드는 운영 그래프와 같은 함수·같은 연결을 쓴다
     — verify 프롬프트 튜닝 결과가 운영과 어긋나지 않게 (judge 는 그래프 밖, 같은 함수)."""
     g = StateGraph(State)
@@ -48,7 +45,7 @@ def build(*, dev: bool = False):
              ("finalize", finalize)]
     nodes += ([("use_provided", use_provided)] if dev else
               [("generate", generate), ("validate_result", validate_result),
-               ("mark_gate_retry", mark_gate_retry), ("composite", composite)])
+               ("composite", composite)])
     for n, f in nodes:
         g.add_node(n, f)
 
@@ -60,20 +57,15 @@ def build(*, dev: bool = False):
     if dev:
         g.add_edge("plan", "use_provided")
         g.add_edge("use_provided", "score_similarity")
-        g.add_edge("score_similarity", "verify")
-        g.add_edge("verify", "save_inspect")
     else:
         g.add_conditional_edges("plan", _route_after_plan,
                                 {"generate": "generate", "composite": "composite"})
         g.add_edge("generate", "validate_result")
-        g.add_conditional_edges("validate_result", _route_after_validate,
-                                {"retry": "generate", "ok": "score_similarity"})
-        g.add_edge("score_similarity", "verify")
-        g.add_conditional_edges("verify", _route_after_verify,
-                                {"done": "save_inspect", "regen": "mark_gate_retry"})
-        g.add_edge("mark_gate_retry", "generate")
+        g.add_edge("validate_result", "score_similarity")
         g.add_conditional_edges("composite", _route_after_composite,
                                 {"ok": "score_similarity", "failed": "save_inspect"})
+    g.add_edge("score_similarity", "verify")
+    g.add_edge("verify", "save_inspect")
     g.add_edge("save_inspect", "finalize")
     g.add_edge("finalize", END)
     return g.compile()
@@ -81,11 +73,8 @@ def build(*, dev: bool = False):
 
 GRAPH = build()
 
-# 최악 경로 = 앞 3단계(load·analyze·plan) + composite(생성 전, 실패)
-# + (generate·validate) × 재생성 한도 × 2(게이트 재생성)
-# + score/verify 3회 + composite + 뒷 2노드 ≈ 34. max_generate_attempts=5 여도 넉넉하게.
-# (LangGraph 기본 25 는 기본 설정에서도 경계라, 비용을 다 쓴 뒤 예외로 끝날 수 있었다)
-RECURSION_LIMIT = 80
+# 되돌아가는 길이 없다 (12-23) — 가장 긴 길이 9단계 (load ~ finalize). 넘으면 그래프를 잘못 이은 것
+RECURSION_LIMIT = 15
 
 
 def run_transform(file_id: str, preset_key: str, *, defer_signals: bool = False,

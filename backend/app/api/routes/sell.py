@@ -104,7 +104,9 @@ def _collect_cover(item: dict) -> bool:
         return False
     s["cover_job"] = None
     if j is not None and j.result:
-        s["cover"] = {"url": j.result["result_url"], "passed": j.result.get("gate_passed") is True, "for": job["for"]}
+        # 마크 검사와 사진 검사(잘림 · 가림)를 다 통과했을 때만 — 못 한 검사는 통과가 아니다 (12-23)
+        passed = j.result.get("gate_passed") is True and (j.result.get("photo_check") or {}).get("valid") is True
+        s["cover"] = {"passed": passed, "url": j.result["result_url"], "for": job["for"]}
         s["message"] = ""
     else:
         s["message"] = "대표사진을 만들지 못했어요 — " + (j.error["detail"] if j else "서버가 다시 켜졌어요. 다시 만들어 주세요")
@@ -117,7 +119,7 @@ def _view(item: dict) -> dict:
     specs = {key: L._spec(led, key) for key in led["entries"]}
     slots = [{"key": key, "label": f["label"], "type": f["type"], "group": f["group"], "need": f["need"], "ask": f["ask"],
               "free": bool(f.get("free")), "options": list(f.get("options", [])) + (["몰라요"] if f.get("can_unknown") else []),
-              "value": e["value"], "status": e["status"], "settled": L._settled(key, e),
+              "value": e["value"], "status": e["status"], "settled": L._settled(led, key),
               "photos": [x["file_id"] for x in e["evidence"] if x["by"] == "photo"]}
              for (key, e), f in zip(led["entries"].items(), specs.values())]
     step = L.next_step(led)
@@ -125,9 +127,12 @@ def _view(item: dict) -> dict:
     if step and step["group"] == "composition" and ref:
         step["sketch_url"] = _sketch_url(ref["file"])
     if step and step["do"] == "photo":       # 이미 올린 사진에 찍혀 있으면 다시 찍지 않게
-        step["reuse"] = _ids(item)
-    if step and step["do"] == "confirm" and led["entries"][step["key"]]["evidence"]:
-        step["file_id"] = led["entries"][step["key"]]["evidence"][0].get("file_id")     # 무엇을 보고 한 말인지 같이 보여 준다
+        far = {x["file_id"] for x in led["entries"][step["key"]]["evidence"] if x.get("wide")}     # 멀리 찍혀 다시 달라고 한 사진은 뺀다
+        step["reuse"] = [f for f in _ids(item) if f not in far]
+    if step and step["do"] in ("confirm", "confirm_defect"):      # 무엇을 보고 한 말인지 같이 보여 준다 — 다시 묻는 것이면 새로 본 사진
+        seen = [x["file_id"] for x in led["entries"][step["key"]]["evidence"] if x["by"] == "photo"]
+        if seen:
+            step["file_id"] = seen[-1 if step.get("again") else 0]
     if pend:   # 올린 사진을 판매자가 확인하기 전 — 다른 것을 묻지 않는다
         key = s["pending_key"]
         lab = specs[key]["label"]
@@ -143,7 +148,7 @@ def _view(item: dict) -> dict:
             "ref": {**ref, "sketch_url": _sketch_url(ref["file"])} if ref else None,
             "refs": [{"file": e["file"], "note": e.get("note") or "", "sketch_url": _sketch_url(e["file"])}
                      for e in _refs(led["kind"])],
-            "cover": _cover(item), "lines": L.lines(led), "slots": slots,
+            "cover": _cover(item), "badge": L.badge(led), "lines": L.lines(led), "slots": slots,
             "photos": {p["file_id"]: {"no": p["no"], "pending": p["file_id"] == pend,
                                       "labels": [x["label"] for x in slots if p["file_id"] in x["photos"]],
                                       "url": f"/api/sell/{sid}/photo/{p['file_id']}"} for p in item["photos"]}}
@@ -223,7 +228,7 @@ class Act(BaseModel):
     yes: bool = True
     where: str = ""
     what: str = ""
-    major: bool = False
+    major: bool | None = None  # 눈에 띄는 하자인가 — confirm 에서 None 이면 AI 가 본 단계 그대로
     unseen: bool = False       # 사진에 안 보이는 고장
     reason: str = ""
     file_id: str = ""
@@ -243,9 +248,9 @@ def act(req: Act, sid: str = Path(pattern=SID)):
             if req.do in ("answer", "choose"):
                 L.answer(led, req.key, req.value)
             elif req.do == "confirm":
-                L.confirm(led, req.key, req.yes)
+                L.confirm(led, req.key, req.yes, req.major)
             elif req.do == "defect":
-                L.add_defect(led, req.where, req.what, major=req.major, unseen=req.unseen)
+                L.add_defect(led, req.where, req.what, major=bool(req.major), unseen=req.unseen)
             elif req.do == "defect_remove":
                 L.remove_defect(led, req.key)
             elif req.do == "defects_done":

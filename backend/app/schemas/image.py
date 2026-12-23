@@ -141,6 +141,11 @@ class DetailPiece(BaseModel):
     indices: list[int] = Field(default_factory=list, description="objects 번호 — 이 구성품만 따로 만들 때 sell 로 (10-11)")
 
 
+class PhotoCheck(BaseModel):
+    valid: bool | None = Field(default=None, description="None = 확인 못 함 (통과가 아니다)")
+    reason: str = ""
+
+
 class TransformResponse(BaseModel):
     file_id: str
     preset: str
@@ -156,7 +161,9 @@ class TransformResponse(BaseModel):
     composite_reason: str | None = Field(
         default=None, description="생성하지 않은 이유: user_choice (판매자가 [배경만 바꾸기]를 골랐다, 10-11)")
     verify_failed: bool = Field(default=False,
-                                description="결과 보존 검사(verify) 호출 실패 — 보존 여부를 검증하지 못함")
+                                description="결과 보존 검사(verify · 개수 세기) 호출 실패 — 보존 여부를 검증하지 못함")
+    photo_check: PhotoCheck | None = Field(
+        default=None, description="생성본이 잘리거나 글자에 가리지 않았나 (12-23). 배경 교체 · 원본 그대로면 없음")
     detect_failed: bool = Field(default=False,
                                 description="원본 분석(analyze) 실패 — 보존 여부를 검증하지 못함")
     photo_type: str | None = Field(default=None, description="analyze: document | inside_view | product")

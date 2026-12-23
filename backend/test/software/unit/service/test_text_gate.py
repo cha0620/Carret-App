@@ -1,4 +1,4 @@
-"""10-11 사용자: 글자는 재생성 · 배경 교체 판단에서 빼고 상세(검증) 사진으로 보강 — text_gate=false (기본)."""
+"""10-11 사용자: 글자는 검사 판단에서 빼고 상세(검증) 사진으로 보강 — text_gate=false (기본)."""
 import app.services.pipeline as pipeline_mod
 from app.core.config import settings
 

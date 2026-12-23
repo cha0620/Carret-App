@@ -6,7 +6,7 @@ from app.services.ai import detector
 from app.services.persistence import storage
 
 from app.services.pipeline import progress
-from app.services.pipeline.state import ANALYZE_ATTEMPTS, State, _with_retry
+from app.services.pipeline.state import State
 from app.services.pipeline.selection import apply_selection
 
 logger = logging.getLogger("carret.pipeline")
@@ -81,11 +81,11 @@ def components_for(file_id: str, original: bytes, extras: list[tuple[str, bytes]
 
 
 def analyze_original(file_id: str, original: bytes) -> dict:
-    """analyze VLM (재시도 포함) → 결과. 성공하면 저장해 둔다. 실패는 detect_failed=True (저장 안 함)."""
+    """analyze VLM 1회 → 결과. 성공하면 저장해 둔다. 실패는 detect_failed=True (저장 안 함)."""
     try:
-        out = {**_with_retry(lambda: detector.analyze(original), "analyze", ANALYZE_ATTEMPTS),
-               "detect_failed": False}
-    except Exception:
+        out = {**detector.analyze(original), "detect_failed": False}
+    except Exception as e:
+        logger.warning(f"[analyze] 실패: {e}")
         return {"item": "object", "considered": [], "anchors": [], "detect_failed": True,
                 "text_level": None, "photo_type": None, "wear_level": None, "watermark": None}
     try:
@@ -102,8 +102,8 @@ def analyze(s: State) -> dict:
     저장해 둔 결과가 있으면 그걸 쓴다 (load_analysis).
 
     실패는 "지킬 것 없음"과 다르다 — 빈 앵커로 넘기면 verify 가 검사할 게 없다며
-    게이트를 통과시킨다. 재시도까지 실패하면 detect_failed 로 남겨 plan 이 배경 교체로 보낸다
-    (생성 결과를 확인 없이 내보내지 않음)."""
+    게이트를 통과시킨다. 실패하면 다시 부르지 않고(12-23) detect_failed 로 남긴다 —
+    생성은 하되 통과로 치지 않는다."""
     progress.publish(s.get("job_id"), "analyzing")
     cached = load_analysis(s["file_id"])
     fresh = cached is None or cached.get("detect_failed")

@@ -90,18 +90,15 @@ def test_call_json_decode_error_returns_empty_dict(monkeypatch):
     assert data == {}
 
 
-def test_check_photo_vlm_exception_open_fallback(monkeypatch):
-    """VLM 호출 자체가 예외를 던져도 재생성 루프에 태우지 않도록 valid=True 로
-    개방형 폴백."""
-    import app.services.ai.detector as detector
-
-    def _boom(*a, **kw):
-        raise RuntimeError("network down")
-    monkeypatch.setattr(detector, "_call", _boom)
-
-    result = check_photo(b"imgbytes")
-
-    assert result == {"valid": True, "reason": ""}
+@pytest.mark.parametrize("answer", [RuntimeError("network down"), {}, {"valid": "unknown"}, []])
+def test_check_photo_without_verdict_is_unchecked_not_passed(monkeypatch, answer):
+    """호출이 실패하거나 판정이 없는 답이면 통과가 아니라 확인 못 함 (12-23)."""
+    def fake(*a, **kw):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(detector, "_call", fake)
+    assert check_photo(b"imgbytes") == {"valid": None, "reason": ""}
 
 
 def test_from_box_2d_maps_gemini_order_to_xy():
@@ -227,7 +224,7 @@ def test_analyze_without_marks_list_raises(monkeypatch, resp):
 
 
 def test_analyze_propagates_call_exceptions(monkeypatch):
-    """_call 예외는 삼키지 않는다 — 재시도/detect_failed 판단은 pipeline.analyze 몫."""
+    """_call 예외는 삼키지 않는다 — detect_failed 판단은 pipeline.analyze 몫."""
     def boom(*a, **k):
         raise RuntimeError("vlm down")
     monkeypatch.setattr(detector, "_call", boom)

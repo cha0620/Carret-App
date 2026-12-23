@@ -254,7 +254,7 @@ def _case(run: str, rd: Path, x: dict, fid: dict, ko: Ko, uploaded: dict | None 
     pc = ins.get("photo_check") or {}
     if pc:
         r = pc.get("reason") or ""
-        s.append(_row("사진 판정", f"{'괜찮음' if pc.get('valid') else '문제'} — {ko(r) or r}", r))
+        s.append(_row("사진 판정", f"{'확인 못 함' if pc.get('valid') is None else '괜찮음' if pc['valid'] else '문제'} — {ko(r) or r}", r))
     if ins.get("visual_similarity") is not None:
         s.append(_row("유사도 (참고)", f"전체 {ins['visual_similarity']:.2f} · 물건 {ins.get('item_similarity') or 0:.2f}"))
     s.append(_row("시간", f"{x.get('elapsed_s')}초"))

@@ -22,7 +22,7 @@
   `Readme.md` · `Readme.ko.md` · `docs/how-it-works.ko.md` 의 그림
 - 테스트: `test_pipeline_scenarios.py` · `test_pipeline_rules.py` · `test_text_gate.py`
 
-## 같이 정리할 것: `composite_reason` (12-23)
+## 같이 정리할 것: `composite_reason` (12-23) — 끝남
 
 - 값이 `user_choice` 하나뿐이라 "이유" 라는 이름이 헷갈린다. 판매자가 고른 값 `user_mode` 를 바로 본다
 - `plan` 은 `result_name` 만 돌려준다

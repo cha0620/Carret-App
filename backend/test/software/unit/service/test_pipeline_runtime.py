@@ -65,7 +65,8 @@ class _Future:
 
 def _background(monkeypatch, **futures):
     """_in_background 가짜 — 제출한 함수 이름으로 Future 를 고른다."""
-    defaults = {"check_photo": {"valid": True, "reason": ""}, "_local_ocr_lines": ([], [])}
+    defaults = {"check_photo": {"valid": True, "reason": ""}, "_local_ocr_lines": ([], []),
+                "_run_verify": {"checks": [], "gate_passed": True}}
     fs = {name: futures.get(name) or _Future(value) for name, value in defaults.items()}
     submitted = []
 
@@ -88,13 +89,13 @@ def test_validate_result_crash_cancels_started_work_and_saves_nothing(monkeypatc
 
     with pytest.raises(type(exc)):
         pipeline_mod.validate_result(_state(item_texts=[{"text": "NIKE"}]))
-    assert submitted == ["check_photo"] + (["_local_ocr_lines"] if ocr_on else [])
+    assert submitted == ["check_photo", "_run_verify"] + (["_local_ocr_lines"] if ocr_on else [])
     assert all(fs[name].cancelled == 1 for name in submitted)
     assert storage.load("result", "v_p.jpg") is None
 
 
-def test_validate_result_photo_timeout_counts_as_valid_in_real_pool(monkeypatch):
-    """check_photo 가 상한보다 늦으면 기다리지 않는다 — 실패 정책(개방형 valid)과 같게."""
+def test_validate_result_photo_timeout_is_unchecked_not_passed(monkeypatch):
+    """check_photo 가 상한보다 늦으면 기다리지 않는다 — 통과가 아니라 확인 못 함 (12-23)."""
     release = threading.Event()
     monkeypatch.setattr(pipeline_mod.detector, "check_photo",
                         lambda img: release.wait(5) and {"valid": False, "reason": "late"})
@@ -105,7 +106,36 @@ def test_validate_result_photo_timeout_counts_as_valid_in_real_pool(monkeypatch)
         out = pipeline_mod.validate_result(_state())
     finally:
         release.set()
-    assert out["photo_check"] == {"valid": True, "reason": ""}
+    assert out["photo_check"] == {"valid": None, "reason": ""}
+
+
+def test_verify_timeout_is_unchecked_not_passed():
+    late = _Future(exc=TimeoutError())
+    out = pipeline_mod.verify({"verify_job": late})
+    assert out["verify_failed"] is True and out["gate_passed"] is False and late.cancelled == 1
+
+
+def test_photo_check_and_verify_run_at_the_same_time(monkeypatch):
+    """둘이 서로를 기다린다 — 하나씩 돌리면 둘 다 확인 못 함으로 끝난다."""
+    both = threading.Barrier(2, timeout=5)
+    seen = []
+
+    def photo(img):
+        both.wait()
+        return {"valid": True, "reason": ""}
+
+    def marks(saved, targets, item="object", **kw):
+        seen.append(saved)
+        both.wait()
+        return [{"what": t["what"], "preserved": True} for t in targets]
+    monkeypatch.setattr(pipeline_mod.detector, "check_photo", photo)
+    monkeypatch.setattr(pipeline_mod.detector, "verify_and_locate", marks)
+    monkeypatch.setattr(pipeline_mod.guards, "dino_band_guard", lambda *a: None)
+    s = _state(anchors=[{"category": "print", "what": "ACME", "where": "front"}])
+    s.update(pipeline_mod.validate_result(s))
+    out = pipeline_mod.verify(s)
+    assert s["photo_check"]["valid"] is True and out["gate_passed"] is True
+    assert seen == [storage.load("result", "v_p.jpg")]        # 저장된 것과 같은 바이트를 검사한다
 
 
 def test_validate_result_deadlines_start_at_submit_not_after_photo(monkeypatch):
