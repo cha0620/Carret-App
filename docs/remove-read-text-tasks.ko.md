@@ -22,6 +22,13 @@
   `Readme.md` · `Readme.ko.md` · `docs/how-it-works.ko.md` 의 그림
 - 테스트: `test_pipeline_scenarios.py` · `test_pipeline_rules.py` · `test_text_gate.py`
 
+## 같이 정리할 것: `composite_reason` (12-23)
+
+- 값이 `user_choice` 하나뿐이라 "이유" 라는 이름이 헷갈린다. 판매자가 고른 값 `user_mode` 를 바로 본다
+- `plan` 은 `result_name` 만 돌려준다
+- `_route_after_plan` 은 `user_mode == "composite"` 면 `composite`, 아니면 `generate`
+- DB 칸과 기록은 남긴다. 옛 결과에 `wear_heavy` 같은 기록이 있다. `composite()` 가 값이 없으면 `user_choice` 로 채우므로 새 기록도 그대로다
+
 ## 남길 것
 
 - `text_level`: 글자 가까이 찍은 사진 요청(`detail_requests`)이 쓰고, 평가 데이터의 정답 칸이기도 하다
