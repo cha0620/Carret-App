@@ -141,6 +141,8 @@ python eval/run_posts.py --posts none_shoes --inputs inputs-a.json --min-prompt 
 
 ## 일정 (사용자, 12-24: 이번 달이나 다음 달 초까지 전반적으로 끝낸다)
 
+> 같은 날 저녁 제안: 아래 표 대신 [`partner-ready-plan.ko.md`](partner-ready-plan.ko.md) 의 일정으로 (실험 3 을 앞으로, 실험 4 를 뒤로). 끝나는 날은 같다.
+
 끝: **2027-01-10 (일)**. 늦어지면 날짜를 미루지 않고 아래 "먼저 버릴 것" 부터 뺀다.
 
 | 날짜 | 사용자 | 터미널 | 끝난 기준 |
