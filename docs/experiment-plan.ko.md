@@ -33,6 +33,8 @@
 
 ### "같은 상품" 기준
 
+> 12-25: 자세한 기준은 [`listing-difference-plan.ko.md`](listing-difference-plan.ko.md) 의 세 칸. 아래와 다르면 그쪽이 맞다. 없는 면을 지어내면 "다름" 으로 정했다.
+
 | 다름 | 괜찮음 |
 |---|---|
 | 로고 · 무늬가 바뀌거나 사라짐 | 각도 때문에 일부가 안 보임 |
@@ -135,7 +137,6 @@ python eval/run_posts.py --posts none_shoes --inputs inputs-a.json --min-prompt 
 
 ## 사용자가 정할 것
 
-- 없는 면을 지어내면 "다름" 으로 칠지
 - "front view" 문구를 바꿀지
 - 합격선 숫자
 
