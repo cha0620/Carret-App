@@ -1,4 +1,4 @@
-# 지금 Carret 은 어떻게 돌아가나 (2026-10-11 기준)
+# 지금 Carret 은 어떻게 돌아가나 (2026-12-23 기준)
 
 README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 날에 흩어진 결정을 지금 코드 기준으로 모았다.
 왜 그렇게 정했는지는 괄호 안 날짜의 study 노트를 본다 (`study/YYYY-MM-DD-*.md`).
@@ -8,7 +8,7 @@ README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 �
 ## 0. 한 줄 요약
 
 판매자가 올린 사진에서 **팔 물건을 고르고**, **정답 구도를 고르고**, **[AI로 정리하기](생성)** 또는
-**[배경만 바꾸기](원본 픽셀)** 중 하나를 고른다. 생성은 검사 → 1회 재생성까지만 하고 결과를 정직하게 표시한다.
+**[배경만 바꾸기](원본 픽셀)** 중 하나를 고른다. 생성은 한 번만 하고 검사 결과를 정직하게 표시한다 — 다시 만들지는 판매자가 정한다 (12-23).
 틀린 곳은 칠해서 고치고, 최종본은 판매자가 확정한다. 모든 선택 · 피드백은 DB 에 남아 다음 판단의 근거가 된다.
 
 ---
@@ -22,7 +22,7 @@ README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 �
 | 3 사진 검토 | 사진마다 "보이는 것", 더 올리면 좋은 사진, 기준 사진 · 같이 넣을 사진 추천 | `POST /api/items/{id}/review` | Gemini 1회 (`photo_review`) — 고른 정답 사진과 `needs` 를 같이 본다 (10-09) | 규칙 각도 라벨은 안 쓴다 |
 | 4 구성품 목록 | 본품 · 구성품 · 부가품 · 안 팔아요 고르기 | `POST /api/components` (빠른 목록, 약 2초) + `POST /api/analyze` (전체 분석) | Gemini lite 1회 + 분석 1회 | **고르면 고른 것 전부 생성**, 안 바꾸면 기본값 = 본체 하나 (10-11) |
 | 5 정답 구도 | 선 그림 카드 중 하나 (품목에 맞는 것이 기본) | `GET /api/refs` | — | 정답 원본 사진은 생성에 넣지 않는다 (10-04 · 10-08) |
-| 6 실행 | **[AI로 정리하기]** · **[배경만 바꾸기]** | `POST /api/transform` (`mode`) | 아래 2장 | 분석이 위험 이유를 찾으면 ⚠️ 안내 + 배경 교체를 추천 버튼으로. 생성도 누를 수 있다 (10-11) |
+| 6 실행 | **[AI로 정리하기]** · **[배경만 바꾸기]** | `POST /api/transform` (`mode`) | 아래 2장 | 배경 교체는 판매자가 고를 때만. 고른 구도에 사진이 모자라면 📐 안내 + [사진 더 올리기] (10-11) |
 | 7 결과 | 정직 표시 배지 · 검증용 구성품 목록 · [따로 만들기] · 상세 사진 요청 | — | — | |
 | 8 고치기 | 🖌️ 틀린 곳 칠해서 고치기 → `inpaint.html` | `POST /api/inpaint` · `/inpaint/pick` | flash + Kontext 인페인팅 (A/B, 블라인드) | 칠한 곳만 붙인다 (10-11) |
 | 9 확정 · 피드백 | [✅ 이대로 쓰기] · 별점 · 태그 · 코멘트 | `POST /api/final` · `/api/feedback` | — | 태그에 "📷 원본에 이 구도 사진이 없음" (10-11) |
@@ -32,9 +32,8 @@ README 보다 자세한 **현재 동작 한 장 정리**. study 노트 여러 �
 ## 2. 변환 파이프라인 (`backend/app/services/pipeline/`)
 
 ```
-load → analyze → plan ─┬─ 생성:      [read_text] → generate → validate_result → score_similarity → verify ─┐
-                       ├─ 배경 교체: composite                                                            ├→ save_inspect → finalize
-                       └─ 원본 그대로: keep_original                                                     ┘
+load → analyze → plan ─┬─ 생성:      generate → validate_result → score_similarity → verify ─┐
+                       └─ 배경 교체: composite (오리기 실패면 원본 그대로)                   ┴→ save_inspect → finalize
 ```
 
 ### 2-1. analyze — 원본 분석 (`analysis.py`, Gemini 3.8-flash high, 1회)
@@ -54,14 +53,13 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 
 ### 2-3. plan — 갈림길 (`routing.py`)
 
-먼저 **위험 이유**를 찾는다 (`_composite_first_reason`): 분석 실패 · 내부 사진 · 문서 · (글자 판단이 켜졌을 때만) 잔글씨 ·
-하자 많음 · 잘림 · 구성품 겹침 · 여러 개.
+생성 전 위험 판단(분석 실패 · 내부 사진 · 문서 · 잔글씨 · 하자 많음 · 잘림 · 겹침 · 여러 개로 배경 교체에 보내던 것)은
+10-11 에 지웠다 — 먼저 생성해 보고 검사한다. 남은 갈림은 둘:
 
 | 판매자 선택 (`user_mode`) | 동작 |
 |---|---|
-| `generate` | **어떤 이유가 있어도 생성.** 이유는 `risk_reason` 으로만 남는다 (나중에 "이유별 실패율" 근거) |
-| `composite` | 배경 교체. 이유가 없으면 `user_choice` |
-| 없음 (옛 호출 · eval `--mode auto`) | 예전처럼 이유가 있으면 배경 교체 · 원본 그대로 |
+| `composite` | 배경 교체 (`composite_reason = "user_choice"`). 오리기가 실패하면 원본 그대로 |
+| 그 밖 (`generate` · 없음) | 생성 |
 
 ### 2-4. generate — 생성 (`generation.py`, fal `flux-2/flash/edit` 8스텝)
 
@@ -72,23 +70,22 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 - **고른 게 2개 이상(세트)** → 종류 · 개수 JSON(`set_prompt`) + 배치 문장(`plan_layout`: 정답 사진을 보고 모델이 이 구성품에 맞게 한두 문장).
   선 그림은 넣지 않는다 — 그림 속 다른 레고를 베꼈다 (10-09). 입력은 기준 + 같은 세트 다른 사진 2장까지
 - 정답 = **선 그림 + 동작 문장** (`style_refs.json` 의 `layout`) — 문장은 "똑바로 세워" 같은 동작 · 배치만, 디테일 묘사 금지
-- 재생성 때는 사라진 마크 이름을 프롬프트에 붙인다 (생긴 글자는 이름을 쓰지 않는다 — 쓰면 그걸 다시 그렸다)
+- 생성은 한 번만 — 자동 재생성은 12-23 에 지웠다
 
 ### 2-5. 생성 뒤 검사 (`checks.py`)
 
 | 검사 | 모델 | 떨어지면 | 지금 |
 |---|---|---|---|
-| **사진 성립** (`check_photo`): 물건이 잘렸나, 자막 · 글자가 가렸나 | Gemini lite | 다시 생성 (최대 `MAX_GENERATE_ATTEMPTS`=2) | 켜짐. 호출 실패는 통과 |
-| **마크 보존** (`verify_and_locate`): 원본 로고 · 마크가 그대로인가 (체크리스트, 좌표 `box_2d`) | Gemini high | 1회 재생성 | 켜짐. **글자 앵커는 뺀다** (`text_gate=false`) |
-| 없던 글자 · 로고 (`added_text`) | Gemini | 1회 재생성 | **꺼짐** (`text_gate=false`) |
-| 구성품 개수 (`count_pieces`) | Gemini | 1회 재생성. 호출 실패도 탈락 | 앱 꺼짐 (`COUNT_GATE`), eval 켜짐 |
+| **사진 성립** (`check_photo`): 물건이 잘렸나, 자막 · 글자가 가렸나 | Gemini lite | 이유를 판매자에게 | 켜짐. 마크 검사와 동시에. 호출 실패는 "확인 못 함" (`valid: null`) |
+| **마크 보존** (`verify_and_locate`): 원본 로고 · 마크가 그대로인가 (체크리스트, 좌표 `box_2d`) | Gemini high | "달라졌을 수 있음" 표시 | 켜짐. **글자 앵커는 뺀다** (`text_gate=false`) |
+| 없던 글자 · 로고 (`added_text`) | Gemini | 〃 | **꺼짐** (`text_gate=false`) |
+| 구성품 개수 (`count_pieces`) | Gemini | 〃. 못 셌으면 "검사 못 함" | 앱 꺼짐 (`COUNT_GATE`), eval 켜짐 |
 | 관측 신호: 전체 DINO · (켜면) 로컬 OCR · 누끼 비교 `item_dino` · `item_patch` | 로컬 | 막지 않음 (soft) | 누끼 비교는 응답 뒤 백그라운드 |
 
-**검사 뒤 갈림 (`_route_after_verify`)**
+**검사 뒤 (12-23: 한 번만)** — 갈리는 길이 없다. 그래프가 갈리는 곳은 `plan`(생성 · 배경 교체)과 `composite`(오리기 실패) 둘뿐이다.
 
-- 생성 모드: 떨어지면 1회 재생성 → 그래도 떨어지면 **마지막 결과 + 탈락 기록**으로 끝. 배경 교체로 몰래 바꾸지 않는다 (10-11)
-- 검사 호출 자체가 실패 (`verify_failed`) · 분석 실패: 생성 모드면 재생성 없이 내보내고 화면에 "검사 못 함"
-- 모드 없음(옛 호출): 예전처럼 2번째 실패면 배경 교체
+- 생성도 VLM 호출도 한 번만 한다. 떨어지면 결과를 **탈락 기록 · 이유와 함께** 보여 주고, 다시 만들지는 판매자가 [AI로 정리하기]로
+- 검사를 못 했으면 통과가 아니다: 마크 · 개수 · 없던 글자는 `verify_failed`, 사진 성립은 `photo_check.valid = null` → 화면에 "확인하지 못했어요"
 
 ### 2-6. 배경 교체 (`composite.py`)
 
@@ -105,7 +102,7 @@ load → analyze → plan ─┬─ 생성:      [read_text] → generate → va
 
 ## 3. 글자 · 구도 · 정직함에 관한 지금 규칙
 
-- **글자는 대표사진에서 판단하지 않는다** (`TEXT_GATE=false`, 10-11): 잔글씨여도 생성, 글자 읽기 · 글자 검사 · 없던 글자 검사 안 함.
+- **글자는 대표사진에서 판단하지 않는다** (`TEXT_GATE=false`, 10-11): 잔글씨여도 생성, 글자 검사 · 없던 글자 검사 안 함.
   결과 아래 "글자 · 라벨 · 인증 스티커를 가까이 찍은 사진 (검증용)" 요청. 로고 · 마크 검사는 남는다
 - **구도는 모델이 판단** (10-11): `detector.composition_check` 가 판매자 사진 + 정답 사진을 보고 "지어내지 않고 이 구도로 만들 수 있나,
   모자라면 어느 방면 사진이 필요한가". eval `run_posts.py --view-check` 에서 ok=false 면 **생성하지 않고 "구도 부족"으로 기록**

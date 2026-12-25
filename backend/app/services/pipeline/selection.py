@@ -93,7 +93,7 @@ def apply_selection(a: dict, sell: list | None, answer_count: int | None = None,
             out["leave_out"] = list(dict.fromkeys(o["what"] for o in gone if o["what"] not in names))
             out["leave_out_boxes"] = [o["box"] for o in gone]
             out["sell_boxes"] = [o["box"] for o in here]
-            if "item_texts" in a:   # 옛 분석(글자 목록 없음)에 빈 목록을 만들면 read_text 가 "이미 읽음"으로 건너뛴다
+            if "item_texts" in a:   # 옛 분석(글자 목록 없음)엔 만들지 않는다 — "글자 없음"과 구분
                 out["item_texts"] = [t for t in a.get("item_texts") or []
                                      if not (any(_inside(t, o["box"]) for o in gone)
                                              and not any(_inside(t, o["box"]) for o in here))]

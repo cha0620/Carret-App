@@ -90,18 +90,15 @@ def test_call_json_decode_error_returns_empty_dict(monkeypatch):
     assert data == {}
 
 
-def test_check_photo_vlm_exception_open_fallback(monkeypatch):
-    """VLM 호출 자체가 예외를 던져도 재생성 루프에 태우지 않도록 valid=True 로
-    개방형 폴백."""
-    import app.services.ai.detector as detector
-
-    def _boom(*a, **kw):
-        raise RuntimeError("network down")
-    monkeypatch.setattr(detector, "_call", _boom)
-
-    result = check_photo(b"imgbytes")
-
-    assert result == {"valid": True, "reason": ""}
+@pytest.mark.parametrize("answer", [RuntimeError("network down"), {}, {"valid": "unknown"}, []])
+def test_check_photo_without_verdict_is_unchecked_not_passed(monkeypatch, answer):
+    """호출이 실패하거나 판정이 없는 답이면 통과가 아니라 확인 못 함 (12-23)."""
+    def fake(*a, **kw):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(detector, "_call", fake)
+    assert check_photo(b"imgbytes") == {"valid": None, "reason": ""}
 
 
 def test_from_box_2d_maps_gemini_order_to_xy():
@@ -144,15 +141,6 @@ MALFORMED = [
     None,
     "defects",
 ]
-
-
-# ── read_item_text(strict=...) : 가드용 결과 읽기 ──
-@pytest.mark.parametrize("resp", [{}, {"texts": None},])
-def test_read_item_text_strict_raises_without_texts_list(monkeypatch, resp):
-    from app.services.ai import detector
-    monkeypatch.setattr(detector, "_call", lambda *a, **k: resp)
-    with pytest.raises(ValueError):
-        detector.read_item_text(b"img", "shoe", strict=True)
 
 
 # ── 호출 이름별 이미지 해상도 · 모델 (app.core.vlm) ──
@@ -236,7 +224,7 @@ def test_analyze_without_marks_list_raises(monkeypatch, resp):
 
 
 def test_analyze_propagates_call_exceptions(monkeypatch):
-    """_call 예외는 삼키지 않는다 — 재시도/detect_failed 판단은 pipeline.analyze 몫."""
+    """_call 예외는 삼키지 않는다 — detect_failed 판단은 pipeline.analyze 몫."""
     def boom(*a, **k):
         raise RuntimeError("vlm down")
     monkeypatch.setattr(detector, "_call", boom)
@@ -272,7 +260,7 @@ def test_analyze_item_cut_off_missing_is_false(monkeypatch):
 
 @pytest.mark.parametrize("texts", ["missing", None,])
 def test_analyze_without_texts_list_leaves_key_out(monkeypatch, texts):
-    """옛 프롬프트(texts 없음) · 이상한 값이면 키가 없다 — read_text 가 예전처럼 따로 읽는다."""
+    """옛 프롬프트(texts 없음) · 이상한 값이면 키가 없다 ("글자 없음"과 구분)."""
     resp = dict(_ANALYZE_FULL) if texts == "missing" else {**_ANALYZE_FULL, "texts": texts}
     _analyze_with(monkeypatch, resp)
     assert "item_texts" not in detector.analyze(b"img")
@@ -378,6 +366,39 @@ def test_photo_review_without_photos_raises(monkeypatch):
     monkeypatch.setattr(detector, "get_client", fake_get_client)
     with pytest.raises(ValueError):
         detector.photo_review([b"a"])
+
+
+# ── sell_read (12-22) ──
+SELL_ARGS = ("스마트폰", [{"key": "comp:앞면", "label": "앞면", "group": "composition"}, {"key": "face:side", "label": "옆면", "group": "defect"}],
+             [{"key": "denied", "where": "화면", "what": "금"}], [{"key": "battery", "label": "배터리", "options": ["좋음"]}])
+
+
+def test_sell_read_maps_ids_back_and_drops_unknown(monkeypatch):
+    import json as _json
+    import app.services.ai.detector as detector
+    body = {"photos": [
+        {"index": 1, "fits": [{"slot": "S2", "ok": False, "reason": "흐려요."}, {"slot": "S9", "ok": True}],
+         "defects": [{"same": "D1", "where": "화면", "what": "금", "close": True}, "x"], "facts": [{"fact": "F1", "value": 76}, {"fact": "F7", "value": "a"}]},
+        {"index": 0, "fits": [], "defects": [], "facts": []}]}
+    fake, _ = _make_fake_get_client(_json.dumps(body))
+    monkeypatch.setattr(detector, "get_client", fake)
+    first, second = detector.sell_read([b"a", b"b"], *SELL_ARGS, sketch=b"s")
+    assert first == {"fits": [], "defects": [], "facts": []}
+    assert second == {"fits": [{"slot": "face:side", "ok": False, "reason": "흐려요"}],
+                      "defects": [{"same": "denied", "where": "화면", "what": "금", "major": False, "close": True}],
+                      "facts": [{"key": "battery", "value": "76", "warning": ""}]}
+
+
+@pytest.mark.parametrize("text", ["not json", "[]", '{"photos": []}', '{"photos": [{"index": 0}]}',
+                                  '{"photos": [{"index": 0}, {"index": 1}]}',
+                                  '{"photos": [{"index": 0, "fits": [{"slot": "S1", "ok": "yes"}], "defects": [], "facts": []}, {"index": 1, "fits": [], "defects": [], "facts": []}]}'])
+def test_sell_read_broken_or_partial_raises(monkeypatch, text):
+    """한 장이라도 답이 없으면 실패로 — "안 보인다" 로 오해해 다시 찍으라고 하지 않게."""
+    import app.services.ai.detector as detector
+    fake, _ = _make_fake_get_client(text)
+    monkeypatch.setattr(detector, "get_client", fake)
+    with pytest.raises(ValueError):
+        detector.sell_read([b"a", b"b"], *SELL_ARGS)
 
 
 # ── composition_check (10-11) ──

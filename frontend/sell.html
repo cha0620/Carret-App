@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,<text xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🥕</text></text>">
+<title>Carret 🥕 판매글 준비</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/sell.css">
+</head>
+<body>
+<a class="mode-toggle" href="/index.html">📷 사진 정리</a>
+
+<main class="sell">
+  <header class="app-header">
+    <h1>Carret 🥕</h1>
+    <p class="subtitle">필요한 것을 하나씩 물어보고, 확인된 것만으로 판매글을 써요</p>
+  </header>
+
+  <div class="sell-grid">
+    <section class="chat card" aria-label="대화">
+      <div id="log" class="log" aria-live="polite"></div>
+      <div id="controls" class="controls"></div>
+      <p id="note" class="demo-note"></p>
+    </section>
+
+    <aside class="post card" aria-label="판매글">
+      <div class="post-head">
+        <h2>판매글</h2>
+        <span id="progress" class="progress-text"></span>
+      </div>
+      <div class="bar"><div id="bar-fill"></div></div>
+      <p id="badge" class="badge-note" hidden></p>
+      <div id="cover" class="cover"></div>
+      <div id="cover-img" class="cover-img"></div>
+      <div id="refs" class="refs"></div>
+      <div id="photos" class="photos"></div>
+      <ul id="lines" class="lines"></ul>
+      <details class="slots-box" open>
+        <summary>필요한 것</summary>
+        <div id="slots"></div>
+      </details>
+      <button id="restart" class="btn btn-ghost" type="button">처음부터</button>
+    </aside>
+  </div>
+</main>
+
+<script type="module" src="js/sell.js"></script>
+</body>
+</html>

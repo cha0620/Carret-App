@@ -1,11 +1,11 @@
 """변환 작업 진행 상황 (10-12 사용자: "결과 먼저 보여 주고 검사는 뒤에서").
 
 POST /api/transform/jobs 가 작업을 만들고 스레드에서 돌린다. 작업 id 는 파이프라인 상태(job_id)로 넘어가고,
-노드는 생성이 끝날 때마다 publish 로 미리보기를 넘긴다. 화면은 GET 으로 물어 "검사 중" 배지를 달아 먼저 보여 준다.
+생성이 끝나면 publish 로 미리보기를 넘긴다. 화면은 GET 으로 물어 "검사 중" 배지를 달아 먼저 보여 준다.
 
 미리보기는 **메모리에만** 둔다 — 검사 전 이미지가 /storage/result/ 의 예측 가능한 주소에 남지 않게
 (generation.py 의 같은 규칙). 작업 id(uuid4 hex)를 아는 화면만 볼 수 있다. 서버를 다시 켜면 사라진다.
-검사에 떨어진 생성본(재생성 · 배경 교체로 넘어감)과 끝난 작업의 미리보기는 지운다 — 검사 전 사진이 남지 않게 (10-12 리뷰).
+끝난 작업의 미리보기는 지운다 — 검사 전 사진이 남지 않게 (10-12 리뷰).
 """
 import threading
 import time
@@ -75,7 +75,7 @@ def get(job_id: str) -> Job | None:
 
 
 def publish(job_id: str | None, stage: str, *, attempt: int | None = None,
-            preview: bytes | None = None, clear_preview: bool = False) -> None:
+            preview: bytes | None = None) -> None:
     """파이프라인 노드가 부른다. job_id 가 없으면(eval · 동기 /api/transform) 아무 일도 안 한다."""
     if not job_id:
         return
@@ -86,8 +86,6 @@ def publish(job_id: str | None, stage: str, *, attempt: int | None = None,
         j.stage = stage
         if attempt is not None:
             j.attempt = attempt
-        if clear_preview:
-            j.preview = None
         if preview is not None:
             j.preview = preview
         j.updated = time.time()

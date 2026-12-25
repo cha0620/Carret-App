@@ -25,13 +25,12 @@ LEVELS = {"minimal", "low", "medium", "high"}
 #             어긋나고, 상한 2048 이면 8장 중 7장이 기본과 같은 판정 + 폭주 차단.
 #   classify, auto_feedback : 꺼도 결과 동일(8/8, 별점 7/8) → minimal
 #   detect, judge, check_photo : 끄면 앵커가 빠지거나 점수가 2점씩 흔들림, 원래 싸다 → 기본값 유지
-#   item_text : 2026-09-26 Langfuse 에서 1회 생각 62,912 토큰($0.57, 최근 500건 비용의 25%) — 정상
+#   item_text(글자 읽기, 12-23 지움) : 2026-09-26 Langfuse 에서 1회 생각 62,912 토큰($0.57, 최근 500건 비용의 25%) — 정상
 #               호출은 276~1,044 토큰이라 verify 와 같은 상한으로 폭주만 막는다
 #   analyze, judge, check_photo : 기본값(생각 켬)은 유지하되 폭주만 막는 넉넉한 상한 — 최근
 #               500건 중 1,000 토큰을 넘은 적이 거의 없어 판정엔 영향이 없고, 최악만 막는다
 DEFAULT_THINKING: dict[str, str | int] = {
     "verify": 2048,
-    "item_text": 2048,
     "analyze": 4096,              # detect 와 같은 눈(글자 판독·사용감) — 기본 모델·기본 해상도, 폭주 상한만
     "judge": 4096,
     "check_photo": 4096,
@@ -42,12 +41,13 @@ DEFAULT_THINKING: dict[str, str | int] = {
     "verify_combined": 3072,      # verify + added_text 한 호출 (10-05) — 둘을 합친 만큼보다 조금 작게
     "components": 512,
     "layout_plan": 1024,
+    "sell_read": 2048,            # 판매글 장부 채우기 (12-22) — 작은 흠집 · 글자를 보니 기본 모델 · 기본 해상도, 폭주 상한만
     "photo_review": 1024,         # 사진마다 보이는 것 · 더 필요한 사진 (10-09, 규칙 각도 대신)          # 정답 사진 배치를 구성품에 맞춰 한두 문장 (10-09)            # 구성품만 빠르게 (10-09) — 화면 목록용, 오래 생각할 일이 아니다
 }
 
 
 # 호출 이름별 모델 — 비어 있으면 전부 settings.VLM_MODEL. 호출마다 필요한 눈이 달라서(품목 분류·구도
-# 확인은 큰 그림, detect/verify/item_text 는 작은 흠집·글씨) 싼 모델로 돌려도 되는 호출이 있다.
+# 확인은 큰 그림, analyze/verify 는 작은 흠집·글씨) 싼 모델로 돌려도 되는 호출이 있다.
 # 2026-09-26 비교(로컬 17쌍, 같은 조건, 기준 gemini-3.5-flash):
 #   classify, check_photo → 3.5-flash-lite: 품목 16/17 같은 뜻, valid 15/17 (3.8-flash 도 15/17), 단가 ~1/5
 #   item_text: 3.8-flash 기준 글자 71%, lite 13%(JSON 깨짐 6건) / detect: 앵커 32→24(3.8)·17(lite)
@@ -89,7 +89,7 @@ def thinking(name: str) -> types.ThinkingConfig | None:
 
 # 이미지 해상도 — gemini-3.x 는 픽셀 크기가 아니라 이 등급으로 이미지 토큰이 정해진다 (2026-09-26
 # count_tokens: 384px 로 줄여도 그대로, low 268 / medium 542 / high(기본) 1,066). 이미지를 줄여 보내는
-# 건 비용에 효과가 없다. 작은 흠집·글씨를 봐야 하는 detect/verify/item_text 는 기본(high) 유지,
+# 건 비용에 효과가 없다. 작은 흠집·글씨를 봐야 하는 analyze/verify 는 기본(high) 유지,
 # 물건 종류·구도·자막만 보는 호출은 low — 둘 다 비용의 75~79% 가 입력(이미지)이었다.
 MEDIA_LEVELS = {"low", "medium", "high"}
 DEFAULT_MEDIA_RESOLUTION: dict[str, str] = {
@@ -124,21 +124,11 @@ def get_client():
     """Gemini 클라이언트 하나를 프로세스에서 재사용한다 — 호출마다 새로 만들면
     매번 새 HTTP 연결(TLS 핸드셰이크)을 맺는다 (변환 1회에 VLM 5~6회).
     타임아웃: 응답이 멈추면 요청 전체가 무한정 매달리지 않게 — 넘기면 예외가 나고
-    각 호출부의 기존 실패 경로(재시도·폴백·검증 불가)를 탄다."""
+    각 호출부의 실패 경로(폴백·검증 불가)를 탄다 — 다시 부르지 않는다 (12-23)."""
     from google import genai
     return genai.Client(
         api_key=reveal(settings.VLM_KEY),
         http_options=types.HttpOptions(timeout=int(settings.vlm_timeout_s * 1000)))
-
-
-def retryable(e: Exception) -> bool:
-    """VLM 호출 실패 중 다시 시도할 가치가 있는 것만 — 타임아웃·429·5xx·깨진 응답.
-    요청 자체가 틀린 4xx(400 INVALID_ARGUMENT 등)나 코드 오류(TypeError)는 다시 해도
-    똑같이 실패하고 지연만 늘린다."""
-    from google.genai import errors
-    if isinstance(e, errors.ClientError):
-        return getattr(e, "code", None) == 429
-    return not isinstance(e, (TypeError, AttributeError, KeyError))
 
 
 _BAD_U = re.compile(r"\\u(?![0-9a-fA-F]{4})")

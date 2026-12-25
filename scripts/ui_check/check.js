@@ -64,6 +64,7 @@ async function shoot(browser, name, width) {
     if (u.pathname.endsWith('/review')) return j(review);
     // 변환은 서버의 요청 검증만 거치게 — 가짜 물건이라 400(같은 물건 아님)·404 는 정상, 422(형식 오류)는 실패 (10-09 accessories:null 422)
     // UI_RESULT=1 — 결과 화면(대표 본체 + 구성품 검증 목록 · 따로 만들기) 확인용 가짜 변환 (10-11)
+    // UI_CHECK='{"photo_check":{"valid":null}}' — 검사 결과 칸을 덮어써 배지 문구 확인 (12-23)
     // 작업 흐름 (10-12) — UI_RESULT 면 가짜: 첫 조회는 "검사 중" 미리보기, 두 번째는 완료
     if (u.pathname === '/api/transform/jobs' && r.method() === 'POST' && process.env.UI_RESULT) {
       jobBody = r.postData() || '{}';
@@ -75,7 +76,8 @@ async function shoot(browser, name, width) {
       return j({ job_id: 'e'.repeat(32), stage: 'done', attempt: 1, preview_url: null, error: null,
         result: { file_id: sent.file_id, preset: 'studio_white', result_url: '/fake/0', route: 'generate', gate_passed: true, mode: 'generate',
                   item: 'lego set', considered: [], prompt_used: '', detail_pieces: [
-          { what: 'minifigure', count: 3, indices: [1, 2, 3] }, { what: 'box', count: 1, indices: [6] }] } });
+          { what: 'minifigure', count: 3, indices: [1, 2, 3] }, { what: 'box', count: 1, indices: [6] }],
+                  ...JSON.parse(process.env.UI_CHECK || '{}') } });
     }
     if (u.pathname === '/api/transform' && process.env.UI_RESULT) {
       const sent = JSON.parse(r.postData() || '{}');
@@ -129,6 +131,7 @@ async function shoot(browser, name, width) {
     await new Promise(res => setTimeout(res, 2500));
     counts.finalBtn = await p.evaluate(() => !document.getElementById('final-btn').hidden);
     if (!counts.finalBtn) problems.push('이대로 쓰기 버튼 없음');
+    counts.badge = await p.evaluate(() => document.getElementById('gate-badge').textContent);
     counts.detailPieces = await p.evaluate(() => document.querySelectorAll('#detail-pieces .detail-piece').length);
     if (!counts.detailPieces) problems.push('비어 있음: detailPieces');
     await p.evaluate(() => document.querySelector('#detail-pieces .detail-piece button')?.click());

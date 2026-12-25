@@ -19,8 +19,6 @@ def test_verify_replay(client, tmp_storage, monkeypatch, make_png):
     # 나머지 VLM 호출도 모의 — 안 막으면 .env 의 실제 키로 Gemini 를 부른다
     monkeypatch.setattr("app.services.ai.detector.check_photo",
                         lambda *a, **k: {"valid": True, "reason": ""})
-    monkeypatch.setattr("app.services.ai.detector.read_item_text",
-                        lambda *a, **k: {"item_box": None, "texts": []})
 
     fid = client.post("/api/images/upload",
                       files={"file": ("a.png", make_png(), "image/png")}).json()["file_id"]

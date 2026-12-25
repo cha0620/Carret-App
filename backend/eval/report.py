@@ -134,8 +134,6 @@ def route_trace(r: dict) -> str:
         else:
             t.append(f"배경 교체 [{reason}]")
         return " → ".join(t)
-    if r.get("text_level") == "simple":
-        t.append("글자 읽기")
     t.append(f"생성 ×{n}")
     if mode == "composite":
         t.append("게이트 실패 → 재생성 → 실패 → 배경 교체 [gate_failed]" if reason == "gate_failed"

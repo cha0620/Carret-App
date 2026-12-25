@@ -42,7 +42,7 @@ def _gen(monkeypatch, **state):
     seen = {}
 
     def fake(img, preset, **kw):
-        seen.update(preset=preset, kw=kw)
+        seen.update(img=img, preset=preset, kw=kw)
         raise _Stop
 
     monkeypatch.setattr(pipeline_mod, "_style_ref", lambda s: ("ref.png", b"sketch"))
@@ -50,6 +50,19 @@ def _gen(monkeypatch, **state):
     with pytest.raises(_Stop):
         pipeline_mod.generate({"preset": {"prompt": "BASE"}, "original": b"o", **state})
     return seen
+
+
+def test_generate_sends_trimmed_photo(monkeypatch):
+    """화면 캡처의 검은 여백을 자른 사진이 생성 모델에 들어간다 (12-25 덩크)."""
+    monkeypatch.setattr(pipeline_mod.img_util, "trim_bars", lambda b: b"trimmed:" + b)
+    assert _gen(monkeypatch)["img"] == b"trimmed:o"
+
+
+def test_generate_sends_original_when_trim_fails(monkeypatch):
+    def boom(b):
+        raise ValueError("bad image")
+    monkeypatch.setattr(pipeline_mod.img_util, "trim_bars", boom)
+    assert _gen(monkeypatch)["img"] == b"o"
 
 
 def test_generate_set_uses_set_json_without_sketch(monkeypatch):
@@ -73,9 +86,8 @@ def test_generate_text_prompt_used_verbatim(monkeypatch):
 
 # ── verify: 개수 게이트 ──
 def _verify(monkeypatch, counts, gate=True, marks=None):
-    monkeypatch.setattr(pipeline_mod, "_verify_marks", lambda s: dict(marks or {"gate_passed": True}))
+    monkeypatch.setattr(pipeline_mod, "_verify_marks", lambda s, saved: dict(marks or {"gate_passed": True}))
     monkeypatch.setattr(pipeline_mod.settings, "count_gate", gate)
-    monkeypatch.setattr(pipeline_mod, "_with_retry", lambda fn, *a, **k: fn())
     monkeypatch.setattr(pipeline_mod.storage, "load", lambda *a: b"r")
     calls = []
 
@@ -97,8 +109,9 @@ def test_count_gate_mismatch_fails_gate(monkeypatch):
 
 def test_count_gate_error_blocks(monkeypatch):
     # 검사를 못 했으면 통과가 아니다 (10-10 — 504 로 못 센 결과가 채택됐다)
-    out, _ = _verify(monkeypatch, RuntimeError("vlm down"))
-    assert out["gate_passed"] is False
+    out, calls = _verify(monkeypatch, RuntimeError("vlm down"))
+    assert out["gate_passed"] is False and out["verify_failed"] is True     # "개수 다름"이 아니라 확인 못 함
+    assert out["count_mismatch"] == [] and len(calls) == 1
 
 
 def test_count_gate_off_or_already_failed_skips_call(monkeypatch):
@@ -106,13 +119,6 @@ def test_count_gate_off_or_already_failed_skips_call(monkeypatch):
     assert calls == []
     out, calls = _verify(monkeypatch, [9, 9, 9], marks={"gate_passed": False})
     assert calls == [] and out == {"gate_passed": False}
-
-
-# ── mark_gate_retry: [presence only] 표시는 프롬프트에 안 넣는다 (회귀, 10-09 qwen3-1009) ──
-def test_mark_gate_retry_strips_presence_only_tag():
-    out = pipeline_mod.mark_gate_retry({"checks": [{"what": "BRAUN [presence only]", "preserved": False}]})
-    assert '"BRAUN"' in out["gate_note"] and "presence only" not in out["gate_note"]
-    assert out["count_mismatch"] == []
 
 
 # ── detector.count_pieces ──
@@ -133,6 +139,23 @@ def test_count_pieces_returns_ints(monkeypatch):
 def test_qwen_model_args():
     n, kw = generator._model_args("fal-ai/qwen-image-3/edit")
     assert n == 3 and kw["enable_prompt_expansion"] is False and kw["negative_prompt"]
+
+
+def test_seedream_model_args():
+    n, kw = generator._model_args("bytedance/seedream/v5/pro/edit")
+    assert n == 10 and kw["image_size"] == "auto_1K"     # 1K 를 넘기면 장당 두 배
+
+
+@pytest.mark.parametrize("model", ["fal-ai/flux-2/flash/edit", "bytedance/seedream/v5/pro/edit"])
+def test_min_prompt_numbers_images_and_seedream_follows_sketch(model):
+    """번호는 넣는 순서(주 사진 · 다른 각도 · 선 그림)대로. Seedream 은 "정면" 대신 선 그림 구도를 따른다 (12-25)."""
+    both = pipeline_mod.min_prompt(model, 2, True, "BG.")
+    assert "Images 2-3 show" in both and "Image 4 is a line drawing" in both and both.endswith("BG.")
+    assert "Image 3 is a line drawing" in pipeline_mod.min_prompt(model, 1, True, "BG.")
+    plain = pipeline_mod.min_prompt(model, 0, False, "BG.")
+    assert "line drawing" not in plain and "Image 2" not in plain and "front view" in plain
+    assert ("front view" in both) is ("seedream" not in model)
+    assert ("framing of image 4" in both) is ("seedream" in model)
 
 
 def test_set_pieces_follows_seller_choice():

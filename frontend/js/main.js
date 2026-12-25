@@ -187,6 +187,8 @@ function resetSell() {
   analysisObjects = null;
   sellDirty = false;
   analyzing = false;
+  touchesEdge = false;           // 이전 사진의 "사진 끝에 닿아 있어요" 를 남기지 않는다 (12-25 리뷰)
+  refreshRisk();
   renderSell(null);
   renderMultiResults([]);
   if (cancelAsk) cancelAsk();
@@ -263,13 +265,14 @@ async function loadSellObjects(fid, refreshOnly = false) {
     return;
   }
   resetSell();
-  refreshRisk();
   const token = analyzeToken;
   fullPending = true;
   const quick = loadComponents(fid);
   try {
     const a = await analyzePhoto(fid);
     if (token !== analyzeToken || fid !== fileId) return;
+    touchesEdge = !!a.touches_edge;
+    refreshRisk();
     await quick;
     // 빠른 목록이 실패했을 때만 분석 목록으로 (서버가 분석 objects 를 구성품 목록으로 맞춰 주므로 번호가 같다)
     if (!compApplied && !compPending && fid === fileId) applyObjects(a.objects || [], !!a.contents_hidden);
@@ -282,22 +285,28 @@ async function loadSellObjects(fid, refreshOnly = false) {
   }
 }
 
-// 사진 쪽 확인은 "고른 정답 구도를 만들 사진이 다 있나"(사진 검토 fit) 하나만 (10-11 사용자). 잘림 · 겹침 · 여러 개 ·
-// 사용감 · 문서 · 내부 같은 생성 전 판단은 지웠다 — 먼저 생성해 보고 얼마나 깨지는지 본다
+// 사진 쪽 확인은 "고른 정답 구도를 만들 사진이 다 있나"(사진 검토 fit) 하나만 (10-11 사용자). 겹침 · 여러 개 ·
+// 사용감 · 문서 · 내부 같은 생성 전 판단은 지웠다 — 먼저 생성해 보고 얼마나 깨지는지 본다.
+// 12-25: 잘림만 되살렸다 — 기준 사진의 물건이 사진 끝에 닿으면 전체가 보이는지 묻는다 (막지 않는다)
+let touchesEdge = false;
 function refreshRisk() {
   const o = currentObject();
   // 지금 사진 · 지금 물건 · 지금 고른 정답의 검토만 (낡은 검토의 안내가 남지 않게)
   const rv = review && review.base_file_id === fileId && o && review.object_id === o.id
     && (review.ref_file || null) === (refFile || null) ? review : null;
-  showFit(rv && rv.fit && rv.fit.ok === false ? rv.fit.need : '');
+  const need = rv && rv.fit && rv.fit.ok === false ? rv.fit.need : '';
+  showRisk([
+    touchesEdge ? '🖼 상품 전체가 보이나요? 사진 끝에 닿아 있어요. 잘렸다면 다시 찍어 주세요.' : '',
+    need ? `📐 고른 구도로 만들려면 이 사진이 더 필요해요: ${need}` : '',
+  ].filter(Boolean));
 }
 
-function showFit(need) {
-  riskNote.hidden = !need;
+function showRisk(lines) {
+  riskNote.hidden = !lines.length;
   riskNote.replaceChildren();
-  if (!need) return;
-  const msg = document.createElement('span');
-  msg.textContent = `📐 고른 구도로 만들려면 이 사진이 더 필요해요: ${need}`;
+  if (!lines.length) return;
+  const msg = document.createElement('div');
+  msg.append(...lines.map(t => Object.assign(document.createElement('div'), { textContent: t })));
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = 'btn btn-ghost risk-upload';
@@ -1043,7 +1052,7 @@ function askMulti(n) {
 // 검사가 끝나면 showResult 가 진짜 결과 · 배지로 바꾼다. 검사 전엔 확정 · 칠하기를 숨긴다
 const STAGE_TEXT = {
   queued: '시작하는 중...', preparing: '준비하는 중...', analyzing: '원본 사진 살펴보는 중...', generating: 'AI로 정리하는 중...',
-  checking: '먼저 보여드려요 — 원본과 같은지 검사하는 중...', regenerating: '검사에서 다른 점이 보여 다시 만드는 중...',
+  checking: '먼저 보여드려요 — 원본과 같은지 검사하는 중...',
   composite: '배경 바꾸는 중...',
 };
 const POLL_MS = 1500;
@@ -1067,15 +1076,6 @@ async function waitTransformJob(jobId) {
     if (j.preview_url && j.preview_url !== shown) {
       shown = j.preview_url;
       showPreview(j);
-    } else if (shown && !j.preview_url) {
-      // 검사에 떨어진 생성본은 서버가 내렸다 (다시 만들기 · 배경 교체) — 화면에서도 내린다
-      shown = '';
-      hidePreview();
-      gateBadge.hidden = false;
-      gateBadge.textContent = j.stage === 'composite'
-        ? '🔁 검사에서 원본과 다른 점이 보여 배경만 바꾸는 중이에요'
-        : '🔁 검사에서 원본과 다른 점이 보여 다시 만드는 중이에요';
-      gateBadge.style.color = '#b9770e';
     }
     await new Promise(r => setTimeout(r, POLL_MS));
   }
@@ -1087,7 +1087,7 @@ function showPreview(j) {
   afterImg.src = j.preview_url;
   afterImg.hidden = false;
   gateBadge.hidden = false;
-  gateBadge.textContent = `🔎 검사 중이에요 — 아직 확정 전이에요${j.attempt > 1 ? ` (${j.attempt}번째로 만든 사진)` : ''}`;
+  gateBadge.textContent = '🔎 검사 중이에요 — 아직 확정 전이에요';
   gateBadge.style.color = '#5d6d7e';
   document.getElementById('final-btn').hidden = true;
   document.getElementById('inpaint-link').hidden = true;

@@ -3,7 +3,6 @@
 - 생성 전 갈림길 (plan: 판매자가 배경 교체를 고를 때만 composite)
 - verify 체크리스트에 걸 글자 고르기 (_key_texts · _verify_targets) — 글자 하나가 통과 조건이 되므로
   어떤 글자를 거느냐가 오반려·놓침을 정한다
-- 게이트 재생성 문구 (mark_gate_retry)
 
 경로(어느 노드로 가나)는 test_pipeline_scenarios.py 가 그래프 끝까지 돌려서 본다.
 """
@@ -58,15 +57,6 @@ def test_verify_targets_appends_texts_after_anchors_without_mutating_state():
         {"category": "print", "what": 'text: "no-box"', "where": "on the item"},
     ]
     assert len(anchors) == 1
-
-
-# ══ 게이트 재생성 문구 ═════════════════════════════════════════════
-def test_mark_gate_retry_note_lists_only_lost_marks():
-    out = pipeline_mod.mark_gate_retry({"checks": [
-        {"what": "BRAUN", "preserved": False}, {"what": "ok", "preserved": True}]})
-    assert "lost or altered these marks on the product" in out["gate_note"]
-    assert '"BRAUN"' in out["gate_note"] and '"ok"' not in out["gate_note"]
-    assert out["gate_retried"] is True and out["photo_check"] is None
 
 
 # ══ 10-03: 팔 물건 고르기 (apply_selection) ═════════════════════════
@@ -219,19 +209,9 @@ def test_plan_generates_regardless_of_risk_unless_composite_chosen(user_mode):
     """10-11 사용자: 생성 전 위험 판단으로 배경 교체·원본 그대로 가지 않는다."""
     for st in _RISKS:
         out = pipeline_mod.plan({**_PLAN, **st, "user_mode": user_mode})
-        assert "composite_reason" not in out, st
-        assert pipeline_mod._route_after_plan({**_PLAN, **st, **out}) in ("generate", "read_text"), st
+        assert pipeline_mod._route_after_plan({**_PLAN, **st, **out}) == "generate", st
 
 
-def test_plan_composite_choice_is_user_choice_even_with_risk():
+def test_plan_composite_when_seller_chose_it():
     for st in ({}, *_RISKS):
-        out = pipeline_mod.plan({**_PLAN, **st, "user_mode": "composite"})
-        assert out["composite_reason"] == "user_choice", st
-
-
-@pytest.mark.parametrize("user_mode", [None, "generate"])
-def test_route_after_verify_regens_once_then_done_never_composite(user_mode):
-    s = {"gate_passed": False, "mode": "generate", "user_mode": user_mode}
-    assert pipeline_mod._route_after_verify(s) == "regen"
-    for extra in ({"gate_retried": True}, {"verify_failed": True}, {"detect_failed": True}):
-        assert pipeline_mod._route_after_verify({**s, **extra}) == "done"
+        assert pipeline_mod._route_after_plan({**_PLAN, **st, "user_mode": "composite"}) == "composite", st

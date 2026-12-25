@@ -23,13 +23,6 @@ def test_publish_updates_stage_and_preview():
     assert (j.stage, j.attempt, j.preview) == ("checking", 2, b"img")
 
 
-def test_clear_preview_drops_rejected_image():
-    j, _ = progress.create("f")
-    progress.publish(j.id, "checking", preview=b"img")
-    progress.publish(j.id, "regenerating", clear_preview=True)
-    assert progress.get(j.id).preview is None
-
-
 @pytest.mark.parametrize("kw", [{"result": {"ok": 1}}, {"error": {"status": 500, "detail": "x"}}])
 def test_finish_always_clears_preview_and_ignores_later_publish(kw):
     j, _ = progress.create("f")
