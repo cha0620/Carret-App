@@ -1,13 +1,12 @@
-"""원본 읽기 · 분석(analyze) · 글자 읽기 · 게시글 구성품 목록 캐시."""
+"""원본 읽기 · 분석(analyze) · 게시글 구성품 목록 캐시."""
 import logging
 import json
-from app.core.config import settings
 from app.prompts.presets import get_preset
 from app.services.ai import detector
 from app.services.persistence import storage
 
 from app.services.pipeline import progress
-from app.services.pipeline.state import ANALYZE_ATTEMPTS, State, _with_retry
+from app.services.pipeline.state import State
 from app.services.pipeline.selection import apply_selection
 
 logger = logging.getLogger("carret.pipeline")
@@ -24,40 +23,19 @@ def load(s: State) -> dict:
     }
 
 
-def read_text(s: State) -> dict:
-    """원본 물건 위 글자 읽기 — generate 프롬프트에 넣어 글자 뭉개짐을 줄인다.
-    analyze 가 text_level=simple 이라고 본 물건만 온다 (none 은 읽을 게 없고, dense 는 이미
-    배경 교체로 갔다). 관측 단계와 같은 실패 정책: 실패하면 글자 없이 그대로 생성한다.
-    물건 위치(item_box)는 analyze 가 준 걸 우선 — 없을 때만 여기 값을 쓴다."""
-    box = s.get("item_box")
-    if not settings.text_lock:
-        return {"item_texts": [], "item_box": box}
-    if isinstance(s.get("item_texts"), list):
-        # analyze(v2)가 이미 읽었다 — VLM 을 또 부르지 않는다 (10-01: 글자 읽기 호출이 VLM 비용의 21%,
-        # 따로 부르면 응답이 깨져도 조용히 "글자 없음"이 됐다 — analyze 는 깨지면 재시도 · detect_failed)
-        out = {"texts": s["item_texts"], "item_box": None}
-    else:
-        try:   # 옛 analyze 결과(texts 없음, 저장해 둔 것)만 여기로
-            out = detector.read_item_text(s["original"], s.get("item", "object"))
-        except Exception as e:
-            logger.warning(f"[read_text] 실패(무시): {e}")
-            return {"item_texts": [], "item_box": box}
-    # 글자가 많아도 배경 교체로 보내지 않는다 (10-11 — 생성 전 판단은 지웠다)
-    return {"item_texts": out["texts"], "item_box": box or out.get("item_box")}
-
-
 def _analysis_name(file_id: str) -> str:
     return f"{file_id}_analysis.json"
 
 
 def _overlay_components(file_id: str, a: dict | None) -> dict | None:
     """분석의 objects 는 저장된 게시글 구성품 목록이 있으면 늘 그걸로 (10-09 리뷰: 한 곳만 진실).
-    두 호출이 동시에 저장해도 읽을 때 맞추니 순서 경합이 없다."""
+    두 호출이 동시에 저장해도 읽을 때 맞추니 순서 경합이 없다.
+    base_objects: 기준 사진 한 장만 본 원래 목록 — 사진 끝에 닿았는지는 이걸로 본다 (12-25 리뷰)."""
     if not a or a.get("detect_failed"):
         return a
     comps = load_components(file_id)
     if isinstance(comps, dict) and isinstance(comps.get("objects"), list):
-        return {**a, "objects": comps["objects"], "contents_hidden": comps.get("contents_hidden", False)}
+        return {**a, "objects": comps["objects"], "base_objects": a.get("objects"), "contents_hidden": comps.get("contents_hidden", False)}
     return a
 
 
@@ -104,11 +82,11 @@ def components_for(file_id: str, original: bytes, extras: list[tuple[str, bytes]
 
 
 def analyze_original(file_id: str, original: bytes) -> dict:
-    """analyze VLM (재시도 포함) → 결과. 성공하면 저장해 둔다. 실패는 detect_failed=True (저장 안 함)."""
+    """analyze VLM 1회 → 결과. 성공하면 저장해 둔다. 실패는 detect_failed=True (저장 안 함)."""
     try:
-        out = {**_with_retry(lambda: detector.analyze(original), "analyze", ANALYZE_ATTEMPTS),
-               "detect_failed": False}
-    except Exception:
+        out = {**detector.analyze(original), "detect_failed": False}
+    except Exception as e:
+        logger.warning(f"[analyze] 실패: {e}")
         return {"item": "object", "considered": [], "anchors": [], "detect_failed": True,
                 "text_level": None, "photo_type": None, "wear_level": None, "watermark": None}
     try:
@@ -125,8 +103,8 @@ def analyze(s: State) -> dict:
     저장해 둔 결과가 있으면 그걸 쓴다 (load_analysis).
 
     실패는 "지킬 것 없음"과 다르다 — 빈 앵커로 넘기면 verify 가 검사할 게 없다며
-    게이트를 통과시킨다. 재시도까지 실패하면 detect_failed 로 남겨 plan 이 배경 교체로 보낸다
-    (생성 결과를 확인 없이 내보내지 않음)."""
+    게이트를 통과시킨다. 실패하면 다시 부르지 않고(12-23) detect_failed 로 남긴다 —
+    생성은 하되 통과로 치지 않는다."""
     progress.publish(s.get("job_id"), "analyzing")
     cached = load_analysis(s["file_id"])
     fresh = cached is None or cached.get("detect_failed")

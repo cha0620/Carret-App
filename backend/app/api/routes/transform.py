@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, Response
 from app.prompts.presets import NOTE_MAX_CHARS, PRESETS, PURPOSES, style_key
 from app.schemas.image import (AnalyzeRequest, AnalyzeResponse, ComponentsRequest, StylesResponse,
                                TransformRequest, TransformResponse)
-from app.services import pipeline, style_refs
+from app.services import coverage, pipeline, style_refs
 from app.services.pipeline import progress
 from app.services.persistence import storage
 
@@ -99,7 +99,8 @@ def analyze(req: AnalyzeRequest):
     objects = [{"index": i, **o} for i, o in enumerate(out.get("objects") or [])]
     return AnalyzeResponse(item=out.get("item", "object"), item_count=out.get("item_count") or 1,
                            objects=objects, photo_type=out.get("photo_type"),
-                           wear_level=out.get("wear_level"), text_level=out.get("text_level"))
+                           wear_level=out.get("wear_level"), text_level=out.get("text_level"),
+                           touches_edge=coverage.touches_edge(out.get("base_objects") or objects))
 
 
 def _checked_extra_views(req: TransformRequest) -> list[str] | None:
@@ -200,6 +201,7 @@ def _transform(req: TransformRequest, job_id: str | None = None):
         mode=out.get("mode", "generate"),
         detect_failed=out.get("detect_failed", False),
         verify_failed=out.get("verify_failed", False),
+        photo_check=out.get("photo_check"),
         composite_reason=out.get("composite_reason"),
         detail_pieces=out.get("detail_pieces") or [],
         detail_requests=out.get("detail_requests") or [],

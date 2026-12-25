@@ -135,6 +135,18 @@ def test_analyze_fresh_runs_detector_and_returns_objects(client, monkeypatch):
         "objects": [{"what": "CD", "box": {"x1": 1, "y1": 1, "x2": 9, "y2": 9}, "for_sale": True}]})
     body = client.post("/api/analyze", json={"file_id": FID}).json()
     assert body["item_count"] == 2 and body["objects"][0]["index"] == 0
+    assert body["touches_edge"] is True      # 상자가 왼쪽 위 끝에 닿음
+
+
+def test_analyze_touches_edge_uses_base_photo_not_components(client):
+    """구성품 목록이 본체를 다른 사진에서 봤어도 기준 사진의 상자로 묻는다 (12-25 리뷰)."""
+    from app.services.persistence import storage
+    cut = {"what": "bike", "box": {"x1": 0, "y1": 100, "x2": 900, "y2": 900}, "for_sale": True, "role": "main"}
+    _analysis_saved(objects=[cut], item_count=1)
+    whole = {**cut, "box": {"x1": 100, "y1": 100, "x2": 900, "y2": 900}, "photo": 1}
+    storage.save("quality", f"{FID}_components.json", json.dumps({"objects": [whole], "extras": ["x"]}).encode())
+    body = client.post("/api/analyze", json={"file_id": FID}).json()
+    assert body["touches_edge"] is True and body["objects"][0]["box"]["x1"] == 100
 
 
 def test_transform_arrange_passed_and_changes_result_key(client, fake_pipeline):

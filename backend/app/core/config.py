@@ -33,20 +33,21 @@ class Settings(BaseSettings):              # ⭐ 대문자 클래스
     fal_model: str = "fal-ai/flux-2/flash/edit"
     # 칠한 곳 고치기 A/B (10-11) — A 는 fal_model(flash, 마스크 없음 → 서버가 칠한 곳만 붙임), B 는 마스크 · 원본 참고를 받는 인페인팅
     inpaint_b_model: str = "fal-ai/flux-kontext-lora/inpaint"
-    # 구도 잘림/자막 오버레이 감지 시 재생성 횟수 (최초 포함) — 상한 없으면
-    # 오설정(.env 오타 등) 시 invalid 가 계속 나올 때 fal.ai/VLM 비용이 무한정 나간다.
-    max_generate_attempts: int = Field(default=2, ge=1, le=5)
-    # 원본 물건 위 글자를 읽어 생성 프롬프트에 넣는다 (VLM 호출 1회 추가)
+    # 지금은 읽는 곳이 없다 — 글자 읽기 단계(read_text)를 12-23 에 지웠다. verify 의 큰 글자 검사를 정한 뒤 같이 정리
     text_lock: bool = True
     # 10-03: 생성본에 원본에 없던 글자 · 로고가 생겼나 (원본 · 생성본 두 장 비교, VLM 1회) — 생기면 게이트 실패.
     # VLM 이 없는 글자를 있다고 볼 수 있어 끌 수 있게 (ADDED_TEXT_GATE=false). text_gate=false(기본)면 어차피 안 돈다
     added_text_gate: bool = True
-    # 글자를 재생성 · 배경 교체 판단에 쓰나 (10-11 사용자: "글자는 어느 정도 무시하고 상세(검증) 사진에서 보강").
-    # false 면 잔글씨(text_dense)도 생성, 검사는 로고 · 모양만, 없던 글자 검사 안 함 — 대신 글자 근접 사진을 요청
+    # 글자를 검사 판단에 쓰나 (10-11 사용자: "글자는 어느 정도 무시하고 상세(검증) 사진에서 보강").
+    # false 면 검사는 로고 · 모양만, 없던 글자 검사 안 함 — 대신 글자 근접 사진을 요청
+    # true 로 켜도 글자는 analyze 가 준 것(item_texts)만 본다 — 글자 목록이 없는 옛 분석은 글자 검사가 빠진다 (12-23)
     text_gate: bool = False
     # 10-05 실험: verify(마크 보존) + added_text(없던 글자)를 VLM 한 호출로 (원본 · 생성본 두 장). 병렬 두 호출과
     # 왕복은 비슷하지만 호출 · 이미지 입력이 하나 준다. 판정이 같은지 eval 로 비교한 뒤 기본값을 정한다
     verify_combined: bool = False
+    # 12-25 실험 2: 로고 목록 대신 "같은 상품인가" 를 묻는 새 검사 (생성에 쓴 사진 전부 + 결과, 호출 1번). 켜면 마크 · 없던 글자 ·
+    # 개수 검사를 대신한다. 사용자 채점 40장으로 지금 검사와 비교한 뒤 기본값을 정한다
+    verify_same_product: bool = False
     count_gate: bool = False   # 세트 구성품 개수 게이트 (10-09 실험, 기본 꺼짐) — 생성본의 종류별 개수를 원본과 비교
     # 10-05 실험: 원하는 모습의 남의 상품 사진(스타일 참고)을 생성 모델에 두 번째 이미지로 — 배경 · 조명 · 구도만 따라 하게.
     # 물건 이름(item)으로 고른다. 색 · 글자가 섞여 들어올 수 있어 기본 꺼짐 (eval 로 본 뒤 정한다)
@@ -55,6 +56,9 @@ class Settings(BaseSettings):              # ⭐ 대문자 클래스
     # 10-05 실험: 같은 물건의 다른 각도 사진(최대 2장)을 생성 · 없던 글자 검사에 같이 넣는다 (flux-2 edit 는 4장까지).
     # 결과 각도는 첫 장(주 사진)을 따른다. 물건이 섞이거나 둘이 될 수 있어 기본 꺼짐
     multi_view: bool = False
+    # 12-22: 판매글 화면(/api/sell)에서 올린 사진을 VLM 이 읽어 장부를 채운다 — 사진마다 유료 1회라 기본 꺼짐.
+    # 꺼져 있거나 실패하면 판매자가 직접 [이 사진 맞아요] 로 확인한다
+    sell_read: bool = False
     # 배경 교체 모드의 물건 오리기: "fal"(BiRefNet, 기본) | "local"(rembg)
     cutout_backend: str = "fal"
     # (ocr_guard — VLM 으로 결과 글자를 다시 읽어 비교하던 hard 가드 — 는 09-27 에 없앴다: 폰 사진 6장에서
@@ -66,8 +70,8 @@ class Settings(BaseSettings):              # ⭐ 대문자 클래스
     # VLM (소문자 통일)
     VLM_KEY: SecretStr = SecretStr("")
     VLM_MODEL: str = "gemini-3.8-flash"   # 2026-09-26 3.5 → 3.8 (헛하자↓·단가 ½, app/core/vlm.py 참고)
-    # VLM 호출 1회 타임아웃(초). verify(생각 2048 토큰)도 보통 10~20초 — 여유를 두되
-    # 재시도(×2)까지 겹쳐 요청 전체가 수 분으로 늘지 않게. 1 미만은 ms 변환 시 0 = 무제한이 된다.
+    # VLM 호출 1회 타임아웃(초). verify(생각 2048 토큰)도 보통 10~20초 — 여유를 둔 상한.
+    # 다시 부르지 않는다 (12-23). 1 미만은 ms 변환 시 0 = 무제한이 된다.
     vlm_timeout_s: float = Field(default=60, ge=1)
     # 호출 이름별 생각 수준 덮어쓰기 (기본값은 app/core/vlm.py DEFAULT_THINKING)
     vlm_thinking: Annotated[dict[str, str | int], NoDecode] = Field(default_factory=dict)

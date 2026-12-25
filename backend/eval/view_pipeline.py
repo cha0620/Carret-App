@@ -38,14 +38,14 @@ SKIP_OBS = {"transform", "item_signals", "generate_image", "dino_similarity", "i
 CALL_IMAGES = {
     "objects": "올린 상품 사진 전부 (낮은 해상도)",
     "analyze": "주 사진 1장",
-    "read_text": "주 사진 1장",
-    "item_text": "주 사진 1장",
+    "item_text": "주 사진 1장",   # 글자 읽기 — 12-23 에 지움, 옛 실행을 볼 때만
     "prep_check": "주 사진 1장 (정답 후보의 준비물이 보이나)",
     "layout_plan": "정답 사진 + 같이 넣은 상품 사진",
     "components": "주 사진 + 다른 각도",
     "check_photo": "생성 결과 1장",
     "verify": "생성 결과 1장 (원본은 마크 목록 글로만)",
     "verify_combined": "원본 + 생성 결과",
+    "same_product": "생성에 쓴 상품 사진 전부 + 생성 결과",
     "added_text": "원본 + 생성 결과",
     "count_pieces": "생성 결과 1장",
     "photo_review": "올린 상품 사진",
@@ -255,7 +255,7 @@ def _case(run: str, rd: Path, x: dict, fid: dict, ko: Ko, uploaded: dict | None 
     pc = ins.get("photo_check") or {}
     if pc:
         r = pc.get("reason") or ""
-        s.append(_row("사진 판정", f"{'괜찮음' if pc.get('valid') else '문제'} — {ko(r) or r}", r))
+        s.append(_row("사진 판정", f"{'확인 못 함' if pc.get('valid') is None else '괜찮음' if pc['valid'] else '문제'} — {ko(r) or r}", r))
     if ins.get("visual_similarity") is not None:
         s.append(_row("유사도 (참고)", f"전체 {ins['visual_similarity']:.2f} · 물건 {ins.get('item_similarity') or 0:.2f}"))
     s.append(_row("시간", f"{x.get('elapsed_s')}초"))

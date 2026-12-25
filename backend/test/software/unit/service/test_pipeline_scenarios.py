@@ -28,8 +28,7 @@ def _text_gate_on(monkeypatch):
 from app.services.persistence import storage, store
 
 ORIG, COMP = (120, 90, 60), (9, 9, 9)
-GENS = [(250, 250, 250), (250, 200, 150), (250, 150, 50), (200, 250, 100), (150, 250, 200),
-        (100, 200, 250)]     # 생성 n 번째 결과 색 — 어느 시도의 이미지가 남았는지 구분
+GENS = [(250, 250, 250), (250, 200, 150)]     # 생성 n 번째 결과 색 — 생성은 한 번뿐이라 gen2 가 보이면 다시 만든 것
 GEN = GENS[0]
 FID, PRESET = "fid", "studio_white"
 MARK = {"category": "print", "what": "logo: ACME", "where": "front"}
@@ -52,7 +51,7 @@ def _close(c, ref, tol=3):
 
 
 def _label(image_bytes):
-    """이미지 → "orig" | "gen1".."gen6" | "comp" — 가짜가 무엇을 받았는지 기록할 때."""
+    """이미지 → "orig" | "gen1" | "gen2" | "comp" — 가짜가 무엇을 받았는지 기록할 때."""
     c = _color(image_bytes)
     known = [("orig", ORIG), ("comp", COMP)] + [(f"gen{i + 1}", g) for i, g in enumerate(GENS)]
     return next((name for name, ref in known if _close(c, ref)), f"?{c}")
@@ -76,7 +75,6 @@ class World:
                          "photo_type": "product", "wear_level": "light", "watermark": "none",
                          "text_level": "none"}
         self.analyze_errors = []   # 예외를 앞에서부터 하나씩 던진다
-        self.texts, self.read_box, self.read_error = [], None, None
         self.photo_checks = []     # 소진되면 valid
         self.verifies = []         # "pass" | "lost" | "short"(항목 하나 덜 답함) | 예외 — 소진되면 pass
         self.added = []            # added_text 답 — [{"what","where"}] 목록 | 예외, 소진되면 [] (10-03)
@@ -90,7 +88,6 @@ class World:
 
         det = pipeline_mod.detector
         monkeypatch.setattr(det, "analyze", self._analyze)
-        monkeypatch.setattr(det, "read_item_text", self._read)
         monkeypatch.setattr(det, "check_photo", self._check_photo)
         monkeypatch.setattr(det, "verify_and_locate", self._verify)
         monkeypatch.setattr(det, "added_text", self._added)
@@ -110,12 +107,6 @@ class World:
         if self.analyze_errors:
             raise self.analyze_errors.pop(0)
         return dict(self.analysis)
-
-    def _read(self, img, item="object", *, strict=False):
-        self.calls.append("read_text")
-        if self.read_error:
-            raise self.read_error
-        return {"texts": self.texts, "item_box": self.read_box}
 
     def _check_photo(self, img):
         self.calls.append("check_photo")
@@ -204,8 +195,6 @@ def _env(monkeypatch):
     monkeypatch.setattr(tracing, "_client", None, raising=False)
     monkeypatch.setattr(tracing, "_disabled", True, raising=False)
     monkeypatch.setattr(settings, "pipeline_mode", "real", raising=False)
-    monkeypatch.setattr(settings, "text_lock", True)
-    monkeypatch.setattr(settings, "max_generate_attempts", 2)
     monkeypatch.setattr(settings, "local_ocr_guard", False)
     import time as _time
     monkeypatch.setattr(pipeline_mod, "time", types.SimpleNamespace(
@@ -221,7 +210,9 @@ def w(monkeypatch):
 def test_product_without_text_generates_verifies_and_judges(w):
     out = w.run(score_quality=True)          # eval · dev 경로 — 채점까지
 
-    assert w.calls == ["analyze", "generate", "check_photo", "verify", "judge"]
+    # check_photo 와 verify 는 동시에 시작한다 — 둘 사이 순서는 정해져 있지 않다 (12-23)
+    assert w.calls[:2] == ["analyze", "generate"] and sorted(w.calls[2:4]) == ["check_photo", "verify"]
+    assert w.calls[4:] == ["judge"]
     assert out["mode"] == "generate" and out["composite_reason"] is None
     assert out["gate_passed"] is True and out["gen_attempts"] == 1
     assert out["visual_similarity"] == 0.9 and out["item_similarity"] == 0.85
@@ -240,29 +231,18 @@ def test_product_without_text_generates_verifies_and_judges(w):
     assert row["bubbles"] is None                      # 말풍선 제거 — 열은 남고 NULL
 
 
-def test_product_with_simple_text_reads_it_locks_prompt_and_verifies_it(w):
+def test_product_with_simple_text_locks_prompt_and_verifies_it(w):
     """글자는 생성 프롬프트에 넣고(TEXT_LOCK) verify 체크리스트에도 건다. 원본에서도 못 읽은 줄("?")은 둘 다 뺀다."""
-    w.analysis["text_level"] = "simple"
-    w.texts = [{"text": "SONATA", **BOX_B}, {"text": "17? 5433"}]
+    w.analysis.update(text_level="simple", item_texts=[{"text": "SONATA", **BOX_B}, {"text": "17? 5433"}])
 
     out = w.run()
 
-    assert w.calls[:3] == ["analyze", "read_text", "generate"]
+    assert w.calls[:2] == ["analyze", "generate"]
     assert '"SONATA"' in w.prompts[0] and "17?" not in w.prompts[0]
     whats = [t["what"] for t in w.targets[0]]
     assert whats == [MARK["what"], 'text: "SONATA"']
     assert out["mode"] == "generate" and out["gate_passed"] is True
     assert [t["text"] for t in w.inspect()["item_texts"]] == ["SONATA", "17? 5433"]
-
-
-def test_read_text_failure_generates_without_text(w):
-    w.analysis["text_level"] = "simple"
-    w.read_error = RuntimeError("vlm down")
-    w.texts = [{"text": "SONATA"}]      # 읽기가 실패했으니 쓰이면 안 된다
-    out = w.run()
-    assert w.calls[:3] == ["analyze", "read_text", "generate"]
-    assert "SONATA" not in w.prompts[0]
-    assert out["mode"] == "generate" and w.inspect()["item_texts"] == []
 
 
 def test_soft_guard_below_band_is_reported_but_never_blocks(w):
@@ -274,52 +254,40 @@ def test_soft_guard_below_band_is_reported_but_never_blocks(w):
     assert w.inspect()["guard_report"] == out["guard_report"]
 
 
-# ══ 생성 후 검사 → 재생성 ══════════════════════════════════════════
-def test_invalid_photo_regenerates_with_reason_then_passes(w):
+# ══ 생성도 VLM 호출도 한 번만 (12-23) — 떨어져도 · 못 해도 다시 하지 않고, 통과로 치지 않는다 ═══════
+def _once(w):
+    assert all(w.count(n) == 1 for n in ("analyze", "generate", "check_photo", "verify")), w.calls
+    assert w.result() == "gen1" and "compose" not in w.calls
+
+
+def test_invalid_photo_is_kept_with_its_reason(w):
     w.photo_checks = [{"valid": False, "reason": "잘림"}]
     out = w.run()
-    assert w.count("generate") == 2 and w.count("verify") == 1
-    assert w.seen["check_photo"] == ["gen1", "gen2"] and w.seen["verify"] == ["gen2"]
-    assert w.result() == "gen2"
-    assert "잘림" not in w.prompts[0] and '"잘림"' in w.prompts[1]
-    assert out["gen_attempts"] == 2 and out["photo_check"]["valid"] is True
+    _once(w)
+    assert out["photo_check"] == {"valid": False, "reason": "잘림"} and out["gen_attempts"] == 1
+    assert w.inspect()["photo_check"]["valid"] is False
 
 
-def test_invalid_photo_stops_at_max_attempts_and_keeps_last(w):
-    w.photo_checks = [{"valid": False, "reason": "잘림"}] * 5
+@pytest.mark.parametrize("answer", ["lost", "short"])      # short: 항목을 빠뜨린 답 — 빠진 건 확인 못 한 것
+def test_gate_fail_keeps_the_only_generation(w, answer):
+    w.verifies = [answer]
     out = w.run()
-    assert w.count("generate") == settings.max_generate_attempts == 2
-    assert out["mode"] == "generate" and out["photo_check"]["valid"] is False
-    assert w.result() == "gen2" and w.seen["verify"] == ["gen2"]
+    _once(w)
+    assert out["mode"] == "generate" and out["gate_passed"] is False and not out["verify_failed"]
 
 
-def test_gate_fail_once_regenerates_with_lost_marks_then_passes(w):
-    w.verifies = ["lost"]
+def test_failed_checks_are_unchecked_not_passed_and_not_called_again(w, monkeypatch):
+    err = TimeoutError("t")
+
+    def boom(*a, **k):
+        w.calls.append("check_photo")
+        raise err
+    monkeypatch.setattr(pipeline_mod.detector, "check_photo", boom)
+    w.verifies = [err]
     out = w.run()
-    assert w.count("generate") == 2 and w.count("verify") == 2
-    assert "lost or altered" not in w.prompts[0]
-    assert "lost or altered these marks" in w.prompts[1] and "ACME" in w.prompts[1]
-    assert w.seen["verify"] == ["gen1", "gen2"] and w.result() == "gen2"
-    assert out["mode"] == "generate" and out["gate_passed"] is True
-    assert w.inspect()["gate_retried"] is True
-
-
-def test_gate_fail_twice_keeps_last_generation_without_composite(w):
-    """10-11: 재생성 뒤에도 실패하면 배경 교체로 가지 않고 마지막 생성본 + 탈락 기록."""
-    w.verifies = ["lost", "lost"]
-    out = w.run()
-    assert w.calls == ["analyze", "generate", "check_photo", "verify",
-                       "generate", "check_photo", "verify"]
-    assert out["mode"] == "generate" and out["gate_passed"] is False and out["composite_reason"] is None
-    assert w.result() == "gen2"
-    assert [c["preserved"] for c in out["checks"]] == [False]   # 무엇이 사라졌나는 그대로 남는다
-
-
-def test_verify_answering_fewer_items_than_asked_fails_gate(w):
-    """VLM 이 항목을 빠뜨리면(빈 응답 포함) 빠진 건 확인 못 한 것 — 통과가 아니다."""
-    w.verifies = ["short", "short"]
-    out = w.run()
-    assert w.count("generate") == 2 and out["gate_passed"] is False
+    _once(w)
+    assert out["photo_check"]["valid"] is None
+    assert out["verify_failed"] is True and out["gate_passed"] is False
 
 
 # ══ 생성 전 갈림길 (plan) — 10-11: 배경 교체는 판매자가 고를 때만 ═════════════
@@ -357,38 +325,20 @@ def test_composite_choice_cutout_failure_keeps_original(w):
     """배경 교체만 골랐는데 오리기가 실패하면 생성으로 넘어가지 않고 원본 그대로."""
     w.compose_error = ValueError("no item")
     out = w.run(user_mode="composite")
-    assert "generate" not in w.calls and "read_text" not in w.calls and "judge" not in w.calls
+    assert "generate" not in w.calls and "judge" not in w.calls
     assert out["mode"] == "original" and w.result() == "orig"
 
 
 # ══ analyze 실패 = "지킬 것 없음"이 아니다 ═════════════════════════════
-@pytest.mark.parametrize("errors,analyze_calls", [
-    ([ValueError("bad json"), ValueError("bad json")], 2),
-    ([TypeError("bug")], 1),
-])
-def test_analyze_failure_still_generates_with_detect_failed(w, errors, analyze_calls):
-    """10-11: 분석 실패여도 배경 교체로 보내지 않고 생성 — 확인할 기준이 없어 재생성은 하지 않는다."""
-    w.analyze_errors = errors
-    w.verifies = ["lost"] * 4
+def test_analyze_failure_still_generates_with_detect_failed(w):
+    """10-11: 분석 실패여도 배경 교체로 보내지 않고 생성 — 다시 부르지 않고(12-23) 통과로 치지 않는다."""
+    w.analyze_errors = [ValueError("bad json")]
     out = w.run()
-    assert w.count("analyze") == analyze_calls and w.count("generate") == 1
+    assert w.count("analyze") == 1 and out["gate_passed"] is False and w.count("generate") == 1
     assert "compose" not in w.calls
     assert out["mode"] == "generate" and out["composite_reason"] is None
     assert out["detect_failed"] is True and out["photo_type"] is None
     assert w.inspect()["photo_type"] is None
-
-
-def test_worst_path_fits_recursion_limit(w, monkeypatch):
-    """글자 읽기 → 구도 반려 × 한도 → 게이트 재생성 → 그래도 실패면 끝.
-    시도 횟수는 게이트 재생성 뒤에도 이어서 센다 — 재생성은 한 번뿐이다 (5 + 1)."""
-    monkeypatch.setattr(settings, "max_generate_attempts", 5)
-    w.analysis["text_level"] = "dense"
-    w.texts = [{"text": "SONATA"}]
-    w.photo_checks = [{"valid": False, "reason": "x"}] * 10
-    w.verifies = ["lost", "lost"]
-    out = w.run()
-    assert w.count("generate") == 6 and "compose" not in w.calls
-    assert out["mode"] == "generate" and out["gate_passed"] is False
 
 
 def test_defer_leaves_item_signals_for_after_response(w):
@@ -426,14 +376,6 @@ def test_dev_never_composites_or_keeps_original(w, analysis):
     out = w.run_dev()
     assert "compose" not in w.calls and "compose_flat" not in w.calls
     assert out["mode"] == "generate" and w.inspect()["composite_reason"] is None
-
-
-# ══ 10-01: analyze 가 글자를 주면 글자 읽기 VLM 을 부르지 않는다 ═══════
-def test_texts_from_analyze_skip_read_text_call(w):
-    w.analysis.update(text_level="simple", item_texts=[{"text": "BRAUN"}])
-    out = w.run()
-    assert "read_text" not in w.calls
-    assert out["mode"] == "generate" and '"BRAUN"' in w.prompts[0]
 
 
 # ══ 10-03: 팔 물건 고르기 — sell · answer_count 가 analyze 결과를 바꾸고 생성 프롬프트에 실린다 ═══════
@@ -526,28 +468,25 @@ def test_answer_count_one_or_ignored_generates(w, answer):
 ADDED = [{"what": "H4", "where": "chest"}]
 
 
-def test_added_text_fails_gate_then_regenerates_without_naming_it(w):
-    w.added = [ADDED, []]
+def test_added_text_fails_gate(w):
+    w.added = [ADDED]
     out = w.run()
-    assert w.count("generate") == 2 and out["mode"] == "generate" and out["gate_passed"] is True
-    assert "drew marks on the product that are not in the input image" in w.prompts[1]
-    assert "H4" not in w.prompts[1]                     # 생긴 글자를 프롬프트에 다시 쓰지 않는다
-    assert all(o == "orig" for o, _ in w.added_calls)
+    assert w.count("generate") == 1 and out["mode"] == "generate" and out["gate_passed"] is False
+    assert w.inspect()["added_text"] == ADDED and w.added_calls == [("orig", "gen1")]
 
 
-def test_added_text_call_failure_does_not_block(w):
-    """덧붙인 검사라 호출이 안 돼도 막지 않는다 — 마크 검사는 그대로 (10-03 리뷰)."""
-    w.added = [RuntimeError("down")] * 3
+def test_added_text_call_failure_is_unchecked(w):
+    """없던 글자를 확인 못 했으면 통과가 아니다 (12-23 — 10-03 에는 막지 않았다)."""
+    w.added = [RuntimeError("down")]
     out = w.run()
-    assert out["mode"] == "generate" and out["gate_passed"] is True and "verify" in w.calls
-
-
+    assert out["mode"] == "generate" and out["verify_failed"] is True and out["gate_passed"] is False
+    assert [c["preserved"] for c in out["checks"]] == [True]      # 마크 판정은 남는다
 
 
 def test_verify_call_failure_keeps_generation_without_waiting_added_text(w):
     """verify 호출이 실패하면 이미 실패 — 병렬 added_text 결과는 기다리지도 쓰지도 않는다 (10-04)."""
-    w.verifies = [TypeError("bug")] * 4
-    w.added = [ADDED] * 4
+    w.verifies = [RuntimeError("down")]
+    w.added = [ADDED]
     out = w.run()
     assert out["mode"] == "generate" and out["composite_reason"] is None and "compose" not in w.calls
     assert w.count("generate") == 1 and not out.get("added_text")
@@ -569,18 +508,18 @@ def combined(w, monkeypatch):
     return w
 
 
-def test_combined_added_fails_gate_then_regenerates_in_one_call_each(combined):
+def test_combined_added_fails_gate_in_one_call(combined):
     w = combined
-    w.added = [ADDED, []]
+    w.added = [ADDED]
     out = w.run()
-    assert w.count("generate") == 2 and out["gate_passed"] is True
-    assert w.combined_calls == 2 and w.added_calls == []      # 따로 부르는 added_text 는 안 쓴다
+    assert w.count("generate") == 1 and out["gate_passed"] is False
+    assert w.combined_calls == 1 and w.added_calls == []      # 따로 부르는 added_text 는 안 쓴다
 
 
-def test_combined_added_none_does_not_block(combined):
+def test_combined_added_none_is_unchecked(combined):
     combined.added = [None]
     out = combined.run()
-    assert out["mode"] == "generate" and out["gate_passed"] is True and combined.count("generate") == 1
+    assert out["verify_failed"] is True and out["gate_passed"] is False and combined.count("generate") == 1
 
 
 def test_combined_added_ignored_when_gate_off(combined, monkeypatch):
@@ -590,7 +529,36 @@ def test_combined_added_ignored_when_gate_off(combined, monkeypatch):
     assert out["gate_passed"] is True and combined.count("generate") == 1 and not out.get("added_text")
 
 
-def test_combined_call_failure_keeps_generation_without_regen(combined):
-    combined.verifies = [RuntimeError("down")] * 8
+def test_combined_call_failure_is_unchecked(combined):
+    combined.verifies = [RuntimeError("down")]
     out = combined.run()
+    assert combined.combined_calls == 1 and out["verify_failed"] is True and out["gate_passed"] is False
     assert out["mode"] == "generate" and combined.count("generate") == 1 and "compose" not in combined.calls
+
+
+# ══ 12-23: 기본 설정에서 지나가는 단계 순서 — read_text 단계를 지우기 전 코드로 먼저 통과시켰다 ═══════
+HEAD, TAIL = ["load", "analyze", "plan"], ["score_similarity", "verify", "save_inspect", "finalize"]
+
+
+@pytest.fixture()
+def default_w(w, monkeypatch):
+    # 위 테스트용 덮어쓰기 대신 코드 기본값
+    monkeypatch.setattr(settings, "text_gate", type(settings).model_fields["text_gate"].default)
+    return w
+
+
+def _steps(graph, **state):
+    updates = graph.stream({"file_id": FID, "preset_key": PRESET, **state},
+                           {"recursion_limit": pipeline_mod.RECURSION_LIMIT}, stream_mode="updates")
+    return [name for u in updates for name in u]
+
+
+@pytest.mark.parametrize("level", ["none", "simple", "dense"])
+def test_default_step_order(default_w, level):
+    default_w.analysis["text_level"] = level
+    assert _steps(pipeline_mod.build()) == [*HEAD, "generate", "validate_result", *TAIL]
+    assert _steps(pipeline_mod.build(dev=True), provided_result=_png(GEN)) == [*HEAD, "use_provided", *TAIL]
+
+
+def test_default_step_order_composite(default_w):
+    assert _steps(pipeline_mod.build(), user_mode="composite") == [*HEAD, "composite", *TAIL]

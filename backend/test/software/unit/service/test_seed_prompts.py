@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import app.core.tracing as tracing
-from app.prompts import analyze_template, check_photo_template, frag, verify_marks_template
+from app.prompts import analyze_template, check_photo_template, verify_marks_template
 from app.prompts.presets import PRESETS
 
 BACKEND = Path(__file__).resolve().parents[5] / "backend"
@@ -18,7 +18,7 @@ APP_DIR = BACKEND / "app"
 SEED_SCRIPT = BACKEND / "scripts" / "seed_langfuse_prompts.py"
 
 EXPECTED_STATIC = {
-    "analyze_v2", "verify_v2", "item_text", "views", "objects", "added_text", "verify_combined",
+    "analyze_v2", "verify_v2", "views", "objects", "added_text", "verify_combined",
     "check_photo", "judge_system", "auto_feedback_system",
 }
 
@@ -109,7 +109,6 @@ def test_seed_templates_match_shared_template_functions(seeds):
     # 옛 이름 "verify" 는 시드하지 않는다 (배포된 옛 서버가 새 응답 형식을 받지 않게)
     assert "verify" not in seeds
     assert seeds["check_photo"] == check_photo_template()
-    assert seeds["item_text"] == frag("item_text")
 
 
 class _NetworkTouched(Exception):

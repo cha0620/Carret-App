@@ -47,6 +47,22 @@ def norm_category(c) -> str:
     return c if c in CATEGORIES else "other"
 
 
+EDGE = 5   # 상자 좌표 0~1000 — 사진 끝에서 0.5% 안이면 닿은 것 (12-25 photo-box-1225 를 돌리기 전에 정한 값)
+
+
+def touches_edge(objects: list[dict]) -> bool:
+    """팔 물건의 상자가 사진 끝에 닿았나 (12-25). 모델에게 "잘렸어?" 라고 물으면 살짝 잘린 자전거 · 맥북을 놓쳐
+    (8장 중 2~3장) 상자로 계산한다 (8장 중 8장). 끝에 붙기만 한 사진도 걸리니 막지 않고 묻기만 한다.
+    구성품 목록은 다른 사진의 물건도 담으므로 기준 사진(photo 0)에서 본 것만, 상자 · 충전기 같은 부가품은 뺀다."""
+    for o in objects or []:
+        b = o.get("box")
+        if not b or not o.get("for_sale") or o.get("role") == "accessory" or o.get("photo", 0) != 0:
+            continue
+        if min(b["x1"], b["y1"], 1000 - b["x2"], 1000 - b["y2"]) <= EDGE:
+            return True
+    return False
+
+
 CLOSE_UPS = {"label", "detail"}   # 원래 물건 일부만 찍는 사진 — "물건이 잘 안 보여요"를 적용하지 않는다
 
 

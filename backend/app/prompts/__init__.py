@@ -1,6 +1,6 @@
 """검출 프롬프트 층 - fragment 조립식 + Langfuse 프롬프트 관리.
 
-각 프롬프트는 Langfuse에 이름(analyze_v2/verify_v2/verify_combined/item_text/added_text/check_photo/
+각 프롬프트는 Langfuse에 이름(analyze_v2/verify_v2/verify_combined/added_text/check_photo/
 objects/views)으로
 등록되어 있으면 그 내용(운영자가 콘솔에서 수정 가능)을 쓰고, 없거나 조회에
 실패하면 아래 fragment 조합을 그대로 fallback 으로 쓴다 — 동작은 항상 동일하게
@@ -74,10 +74,6 @@ def verify_combined_prompt(anchors: list, item: str) -> str:
     return get_prompt_text("verify_combined", fallback=frag("verify_combined"), item=item, lines=lines)
 
 
-def item_text_prompt(item: str) -> str:
-    return get_prompt_text("item_text", fallback=frag("item_text"), item=item)
-
-
 def components_prompt(n: int) -> str:
     """게시글 구성품 목록 (10-09) — 기준 + 참고 사진 n 장을 같이 보고, 세트는 부품까지 쪼갠다."""
     return get_prompt_text("components", fallback=frag("components"), n_last=str(n - 1))
@@ -138,6 +134,18 @@ def photo_review_prompt(n: int, with_answer: bool, ref: dict | None = None) -> s
         needs=("\n" + text + "\n(judge base, with and missing against the ANSWER above)\n") if text else "")
 
 
+def sell_read_prompt(n: int, kind: str, slots: list[str], defects: list[str], facts: list[str], with_sketch: bool) -> str:
+    """판매글 장부 채우기 (12-22) — 사진마다 어느 칸을 채우나 · 의심되는 하자 · 읽히는 사실을 한 호출로."""
+    def rows(prefix, xs):
+        return "\n".join(f"- {prefix}{i}: {x}" for i, x in enumerate(xs, 1)) or "(none)"
+    return get_prompt_text(
+        "sell_read", fallback=frag("sell_read"), n_last=str(n - 1), kind=kind,
+        slots=rows("S", slots), defects=rows("D", defects), facts=rows("F", facts),
+        sketch_note=("\nThe LAST image is a LINE DRAWING of the listing photo that will be made. For slots marked [drawing], "
+                     "the drawing decides which part and side must be visible — it is a different product, so never judge "
+                     "its look." if with_sketch else ""))
+
+
 def composition_check_prompt(n: int) -> str:
     """정답 구도로 만들 수 있나 — 판매자 사진 + 정답 사진을 모델이 직접 본다 (10-11 사용자: 각도를 규칙으로 정하지 말고 모델에게)."""
     return get_prompt_text("composition_check", fallback=frag("composition_check"), n_last=str(n - 1))
@@ -153,6 +161,11 @@ def prep_check_prompt(things: list[str]) -> str:
     """정답 사진의 준비물이 판매자 사진에 다 보이나 (10-05, 스타일 참고 고르기)."""
     lines = "\n".join(f"- {t}" for t in things)
     return get_prompt_text("prep_check", fallback=frag("prep_check"), lines=lines)
+
+
+def same_product_prompt() -> str:
+    """같은 상품인가 (12-25, settings.verify_same_product) — 생성에 쓴 상품 사진 전부 + 결과를 같이 본다."""
+    return get_prompt_text("same_product", fallback=frag("same_product"))
 
 
 def added_text_prompt() -> str:

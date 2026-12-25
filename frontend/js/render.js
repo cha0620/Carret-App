@@ -26,20 +26,27 @@ function renderGate(res) {
           : '⚠️ 원본 물건 사진에 배경만 바꿨어요 (결과 검사는 하지 못했어요)', '#b9770e')
       : show('🛡️ 원본 물건 사진에 배경만 바꿨어요', '#2a7f2a');
   }
+  // 사진 검사(잘림 · 글자 가림) — 떨어져도 자동으로 다시 만들지 않으니 이유를 알린다. 못 했으면 못 했다고 (12-23)
+  const pc = res.photo_check;
+  const photoBad = !!pc && pc.valid === false;
+  const photoUnknown = !!pc && pc.valid !== true && !photoBad;
+  const photoNote = photoBad
+    ? ` · 물건이 잘렸거나 글자에 가렸을 수 있어요${/[가-힣]/.test(pc.reason) ? ` (${pc.reason})` : ''}`
+    : photoUnknown ? ' · 사진이 잘렸는지 확인하지 못했어요' : '';
   if (unchecked) {
-    return show('⚠️ 보존 검사를 하지 못했습니다 — 생성 이미지에서 로고·글자가 바뀌었을 수 있어요', '#c0392b');
+    return show('⚠️ 보존 검사를 하지 못했습니다 — 생성 이미지에서 로고·글자가 바뀌었을 수 있어요' + photoNote, '#c0392b');
   }
   // 생성본: 로고·주요 글자만 검사한다. 흠집·얼룩은 자동으로 검사하지 않는다 — 과장하지 않게 같이 알린다
   const wearNote = ' · 흠집·얼룩은 자동 검사하지 않아요, 원본 사진으로 확인해 주세요';
   const passed = res.gate_passed;
   if (passed === null || passed === undefined) {
-    return show('ℹ️ AI가 다시 그린 사진이에요' + wearNote, '#5d6d7e');
+    return show((photoNote ? '⚠️' : 'ℹ️') + ' AI가 다시 그린 사진이에요' + photoNote + wearNote, photoBad ? '#c0392b' : photoUnknown ? '#b9770e' : '#5d6d7e');
   }
-  gateBadge.hidden = false;
-  gateBadge.textContent = (passed
-    ? '🛡️ 주요 로고·글자 보존됨'
-    : '⚠️ 일부 로고·글자가 달라졌을 수 있음') + wearNote;
-  gateBadge.style.color = passed ? '#2a7f2a' : '#c0392b';
+  if (passed) {
+    return show((photoNote ? '⚠️' : '🛡️') + ' 주요 로고·글자 보존됨' + photoNote + wearNote,
+                photoBad ? '#c0392b' : photoUnknown ? '#b9770e' : '#2a7f2a');
+  }
+  show('⚠️ 일부 로고·글자가 달라졌을 수 있음 — 다시 만들려면 [AI로 정리하기]를 한 번 더 눌러 주세요' + photoNote + wearNote, '#c0392b');
 }
 
 function resetZoom() {

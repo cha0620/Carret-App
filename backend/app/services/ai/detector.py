@@ -7,7 +7,6 @@
   added_text       : 원본 · 생성본 비교 → 새로 생긴 글자 · 로고
   verify_combined  : 위 둘을 한 호출로 (settings.verify_combined)
   check_photo      : 생성본 구도 잘림 · 자막
-  read_item_text   : 원본 물건 위 글자 (analyze 가 texts 를 주기 전에 저장된 옛 분석만)
   classify_views / group_objects : 여러 장 업로드 — 각도 · 물건별 묶기
 
 공유: all_preserved / _box / _call / 검증 헬퍼
@@ -165,7 +164,7 @@ def _level(data: dict, key: str, allowed: tuple, default: str) -> str:
 def _text(v) -> str:
     """VLM 응답 값 → 프롬프트에 다시 넣어도 되는 문자열. null 은 "" ("None" 문자열이 되면
     빈 값 제외 규칙을 빠져나간다), 개행·따옴표·길이는 prompt_safe 로 — analyze 의 마크는 사진 속
-    글자를 거의 그대로 옮긴 것이라 verify 프롬프트·gate_note 에 들어갈 때 지시문처럼 읽히면 안 된다."""
+    글자를 거의 그대로 옮긴 것이라 verify 프롬프트에 들어갈 때 지시문처럼 읽히면 안 된다."""
     return "" if v is None else prompt_safe(v)
 
 
@@ -287,6 +286,61 @@ def photo_review(images: list[bytes], answer: bytes | None = None, ref: dict | N
             "fit": fit}
 
 
+def sell_read(images: list[bytes], kind: str, slots: list[dict], defects: list[dict], facts: list[dict],
+              sketch: bytes | None = None) -> list[dict]:
+    """판매글 장부 채우기 (12-22, VLM 1회) — 사진 순서대로 [{"fits", "defects", "facts"}]. 장부(sell_ledger.apply_reading)가 읽는다.
+    slots · facts 는 장부의 칸 설명, defects 는 [{"key": 장부 key 또는 "denied", "where", "what"}].
+    모델에겐 S1 · D1 · F1 번호로 주고 여기서 key 로 되돌린다 — 모르는 번호는 버린다. 응답이 깨지면 예외."""
+    client = get_client()      # 붙잡아 둔다 — .models 만 쓰면 동시에 처음 부를 때 연결이 닫힌다 (12-22 eval 13개 중 3개)
+    prompt = P.sell_read_prompt(
+        len(images), kind,
+        [f["label"] + (" [drawing]" if f["group"] == "composition" and sketch else "") for f in slots],
+        [f"{prompt_safe(d['where'], 40)} {prompt_safe(d['what'], 40)}" for d in defects],
+        [f["label"] + (f" (one of: {', '.join(f['options'])})" if f.get("options") and f["key"] != "battery" else
+                       " (maximum capacity %, number only)" if f["key"] == "battery" else "") for f in facts],
+        sketch is not None)
+    parts = []
+    for i, b in enumerate(images):
+        parts += [f"Seller photo {i}:", image_part(b, "image/jpeg", "sell_read")]
+    if sketch is not None:
+        parts += ["LINE DRAWING:", image_part(sketch, "image/png", "sell_read")]
+    with observe("sell_read", as_type="generation", model=vlm_model("sell_read"), input=prompt) as obs:
+        resp = client.models.generate_content(
+            model=vlm_model("sell_read"), contents=[*parts, prompt],
+            config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json",
+                                               thinking_config=thinking("sell_read")))
+        data = parse_json(resp.text)
+        if obs is not None:
+            obs.update(output=data, usage_details=_usage(resp))
+    rows = data.get("photos") if isinstance(data, dict) else None
+    by_index = {p["index"]: p for p in rows if isinstance(p, dict) and type(p.get("index")) is int} if isinstance(rows, list) else {}
+    if not all(i in by_index for i in range(len(images))):      # 한 장이라도 빠지면 "안 보인다" 로 오해한다
+        raise ValueError(f"sell_read: 응답에 빠진 사진이 있음: {str(data)[:200]}")
+    if not all(isinstance(by_index[i].get(k), list) for i in range(len(images)) for k in ("fits", "defects", "facts")) or \
+            not all(isinstance(x, dict) and isinstance(x.get("ok"), bool) for i in range(len(images)) for x in by_index[i]["fits"]):
+        raise ValueError(f"sell_read: 응답 모양이 다름: {str(data)[:200]}")
+    slot_of = {f"S{i}": f["key"] for i, f in enumerate(slots, 1)}
+    defect_of = {f"D{i}": d["key"] for i, d in enumerate(defects, 1)}
+    fact_of = {f"F{i}": f["key"] for i, f in enumerate(facts, 1)}
+
+    def dicts(p, name):
+        return [x for x in p[name] if isinstance(x, dict)]
+
+    out = []
+    for i in range(len(images)):
+        p = by_index[i]
+        out.append({
+            "fits": [{"slot": slot_of[x["slot"]], "ok": x["ok"], "reason": (_text(x.get("reason")) or "")[:80].rstrip(".")}
+                     for x in dicts(p, "fits") if str(x.get("slot")) in slot_of],
+            "defects": [{"same": defect_of.get(str(x.get("same"))), "where": (_text(x.get("where")) or "")[:40],
+                         "what": (_text(x.get("what")) or "")[:40], "major": x.get("major") is True,
+                         "close": x.get("close") is True} for x in dicts(p, "defects")],
+            "facts": [{"key": fact_of[x["fact"]], "value": (_text(x.get("value")) or "")[:80],
+                       "warning": (_text(x.get("warning")) or "")[:80].rstrip(".")}
+                      for x in dicts(p, "facts") if str(x.get("fact")) in fact_of and _text(x.get("value"))]})
+    return out
+
+
 def composition_check(images: list[bytes], answer: bytes) -> dict:
     """정답 구도로 만들 수 있나 (10-11, VLM 1회) — 반환 {"ok": bool, "need": str, "why": str}.
     판단은 모델이 판매자 사진 · 정답 사진을 보고 한다 (규칙 각도 X). 깨지면 예외."""
@@ -315,12 +369,12 @@ def analyze(image_bytes: bytes) -> dict:
     반환: {"item", "considered", "anchors"(아이덴티티 마크만, category="print"), "item_box",
            "photo_type", "wear_level", "watermark", "text_level", "item_count",
            "objects"(사진 속 물건 [{what, box, for_sale}] — 사용자가 팔 물건을 고른다), "item_texts"}
-    하자는 목록으로 뽑지 않고 wear_level 로만 본다 (plan 이 heavy 면 생성 전 배경 교체).
+    하자는 목록으로 뽑지 않고 wear_level 로만 본다.
     응답에 marks 목록이 없으면(깨진 JSON → {}) 예외 — 빈 목록을 "지킬 게 없음"으로 읽으면
     검증 없이 통과한다 (detect strict 와 같은 이유). 모르는 분류 값은 보수적인 쪽으로:
     photo_type=product(생성 경로 — 예전 동작. 없는 필드면 로그가 남아 옛 프롬프트가 보인다),
     wear_level=light(생성은 하되 heavy 로 단정하지 않음), watermark=none,
-    text_level=simple(글자 읽기 후 생성)."""
+    text_level=simple(읽은 글자를 버리지 않는 쪽)."""
     data = _call(image_bytes, P.analyze_prompt(), "analyze")
     if isinstance(data, list) and data and isinstance(data[0], dict):
         data = data[0]   # 객체 하나를 목록으로 감싸 주는 응답 (classify 에서 본 적 있음)
@@ -352,7 +406,7 @@ def analyze(image_bytes: bytes) -> dict:
         "pieces_overlap": data.get("pieces_overlap") is True,   # 구성품끼리 겹쳐 가려짐 (10-10) — 없으면 False
         "objects": _parse_objects(data.get("objects")),
         # 물건 위 글자 (10-01, 글자 읽기 호출을 합침). 응답에 texts 목록이 없으면(옛 프롬프트) 키를 두지
-        # 않는다 — read_text 가 예전처럼 따로 읽는다. 글자 수준이 simple 이 아니면 쓰지 않으니 비운다
+        # 않는다 ("글자 없음"과 구분). 글자 수준이 simple 이 아니면 쓰지 않으니 비운다
         **({"item_texts": _parse_texts(data["texts"]) if level == "simple" else []}
            if isinstance(data.get("texts"), list) else {}),
     }
@@ -397,7 +451,7 @@ def _count(v) -> int:
 
 def verify_and_locate(image_bytes, anchors, item="object", *, strict: bool = False) -> list:
     """결과 → 보존 여부 + 결과 좌표.
-    strict=True (파이프라인 게이트): 깨진 응답({})을 "전부 사라짐"(→ 재생성)이 아니라
+    strict=True (파이프라인 게이트): 깨진 응답({})을 "전부 사라짐"이 아니라
     호출 실패로 올린다 — 호출부가 "검증 불가"로 다루게."""
     data = _call(image_bytes, P.verify_prompt(anchors, item), "verify")
     if strict and not (isinstance(data, dict) and isinstance(data.get("checks"), list)):
@@ -436,20 +490,6 @@ def all_preserved(checks: list, *, expected: int) -> bool:
     return all(c.get("preserved") for c in checks) if checks else True
 
 
-def read_item_text(image_bytes: bytes, item: str = "object", *, strict: bool = False) -> dict:
-    """물건 "위에" 있는 글자만 읽는다 (배경·옷소매·소품 글자 제외, 자동 교정 금지).
-
-    반환: {"item_box": {x1..} | None, "texts": [{"text": str, x1..y2(있으면)}]}
-    item_box 는 OCR 을 물건 영역으로만 제한할 때 쓴다."""
-    data = _call(image_bytes, P.item_text_prompt(item), "item_text")
-    if strict and not (isinstance(data, dict) and isinstance(data.get("texts"), list)):
-        # 가드용 결과 읽기: 깨진 응답({})을 "글자 전부 사라짐"(recall 0)으로 읽으면 안 된다
-        raise ValueError(f"item_text: 응답에 texts 목록 없음: {str(data)[:200]}")
-    item_box = _from_box_2d({"box_2d": data.get("item_box_2d")})
-    item_box = _box(item_box) if _has_box(item_box) else None
-    return {"item_box": item_box, "texts": _parse_texts(data.get("texts"))}
-
-
 def _parse_texts(raw) -> list[dict]:
     """[{"text", "box_2d"}] → [{"text", x1..y2(있으면)}]. 빈 글자 · 이상한 항목은 뺀다 (null 도 "글자 없음")."""
     texts = []
@@ -466,18 +506,21 @@ def _parse_texts(raw) -> list[dict]:
 
 def check_photo(image_bytes: bytes) -> dict:
     """생성 결과가 '제대로 된 사진'인가 — 구도가 잘렸거나 자막/텍스트로 상품이
-    가려졌으면 invalid (재생성 게이트). 실패 시 개방형 폴백(valid=True) — VLM
-    장애로 정상 생성물까지 재생성 루프에 태우지 않기 위함."""
+    가려졌으면 valid=False. 호출이 실패하거나 응답에 판정이 없으면 valid=None (확인 못 함) —
+    통과로 치지 않는다 (12-23)."""
     try:
         data = _call(image_bytes, P.check_photo_prompt(), "check_photo")
+        valid = {"true": True, "false": False}.get(str(data.get("valid")).strip().lower())
+        if valid is None:      # 없거나 "unknown" 같은 답 — 판정이 아니다
+            raise ValueError(f"응답에 valid 판정 없음: {str(data)[:200]}")
         return {
-            "valid": _as_bool(data.get("valid", True)),
+            "valid": valid,
             "reason": str(data.get("reason", "")).strip(),
             **_confidence(data),
         }
     except Exception as e:
-        logger.warning(f"[check_photo] 실패(무시): {e}")
-        return {"valid": True, "reason": ""}
+        logger.warning(f"[check_photo] 실패 — 확인 못 함: {e}")
+        return {"valid": None, "reason": ""}
 
 
 def _confidence(d: dict) -> dict:
@@ -561,7 +604,7 @@ def added_text(original: bytes, result: bytes, others: list[bytes] | None = None
 
 def verify_combined(original: bytes, result: bytes, anchors: list, item: str = "object") -> tuple[list, list]:
     """verify_and_locate(strict) + added_text 를 한 호출로 (10-05). 반환: (checks, added).
-    checks 가 깨지면 예외 (= verify 실패). added 만 깨지면 None — 따로 부를 때처럼 막지 않는다."""
+    checks 가 깨지면 예외 (= verify 실패). added 만 깨지면 None (없던 글자는 확인 못 함)."""
     data = _call_pair(original, result, P.verify_combined_prompt(anchors, item), "verify_combined")
     if not isinstance(data, dict) or not isinstance(data.get("checks"), list):
         raise ValueError(f"verify_combined: 응답에 checks 목록 없음: {str(data)[:200]}")
@@ -570,9 +613,41 @@ def verify_combined(original: bytes, result: bytes, anchors: list, item: str = "
     return checks, added
 
 
+SAME_ASKS = ("logo_text", "shape_parts", "color_material", "added", "count")
+SAME_ANSWERS = ("different", "unknown", "disclose", "same")   # 앞에 있을수록 전체 판정을 이긴다
+
+
+def same_product(photos: list[bytes], result: bytes) -> dict:
+    """생성에 쓴 상품 사진 전부와 결과를 같이 보고 같은 상품인지 (12-25, VLM 1회).
+    반환: {"verdict": same | disclose | different | unknown, "checks": [{ask, answer, what, where}]}.
+    전체 판정은 모델에게 묻지 않고 다섯 답에서 계산한다. 답이 하나라도 빠지거나 모르는 값이면 예외 (호출부가 "확인 못 함"으로)."""
+    prompt = P.same_product_prompt()
+    parts = []
+    for i, b in enumerate(photos, 1):
+        parts += [f"Seller photo {i}:", image_part(b, "image/jpeg", "same_product")]
+    with observe("same_product", as_type="generation", model=vlm_model("same_product"), input=prompt) as obs:
+        resp = get_client().models.generate_content(
+            model=vlm_model("same_product"),
+            contents=[*parts, "Redrawn photo:", image_part(result, "image/jpeg", "same_product"), prompt],
+            config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json",
+                                               thinking_config=thinking("same_product")),
+        )
+        data = parse_json(resp.text)
+        if obs is not None:
+            obs.update(output=data, usage_details=_usage(resp))
+    raw = data.get("checks") if isinstance(data, dict) else None
+    by = {c.get("ask"): c for c in raw if isinstance(c, dict)} if isinstance(raw, list) else {}
+    if any(by.get(a, {}).get("answer") not in SAME_ANSWERS for a in SAME_ASKS):
+        raise ValueError(f"same_product: 빠지거나 모르는 답: {str(data)[:200]}")
+    checks = [{"ask": a, "answer": by[a]["answer"], "what": _text(by[a].get("what")), "where": _text(by[a].get("where"))}
+              for a in SAME_ASKS]
+    answers = {c["answer"] for c in checks}
+    return {"verdict": next(v for v in SAME_ANSWERS if v in answers), "checks": checks}
+
+
 def count_pieces(original: bytes, result: bytes, kinds: list[str]) -> list[int]:
     """생성본에 보이는 구성품 종류별 개수 (10-09, VLM 1회 · 두 장). kinds 순서대로 정수 목록.
-    응답이 깨지면 예외 — 호출부가 "확인 못 함 = 막지 않음"으로."""
+    응답이 깨지면 예외 — 호출부가 "확인 못 함"(verify_failed)으로."""
     data = _call_pair(original, result, P.count_pieces_prompt(kinds), "count_pieces")
     counts = data.get("counts") if isinstance(data, dict) else None
     if not isinstance(counts, list) or len(counts) != len(kinds):

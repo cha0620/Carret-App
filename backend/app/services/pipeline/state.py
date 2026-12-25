@@ -1,10 +1,8 @@
-"""파이프라인 상태(State)와 공용 도구 — 재시도 · 백그라운드 실행."""
+"""파이프라인 상태(State)와 공용 도구 — 백그라운드 실행."""
 import logging
 import contextvars
-import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import TypedDict
-from app.core.vlm import retryable
 from app.prompts.presets import leave_out
 
 logger = logging.getLogger("carret.pipeline")
@@ -28,8 +26,9 @@ class State(TypedDict, total=False):
     photo_type: str | None     # analyze: document | inside_view | product (실패면 None)
     wear_level: str | None     # analyze: none | light | heavy (실패면 None)
     watermark: str | None      # analyze: none | background | on_item (관측만 — 합성 모드는 물건 위 워터마크를 못 지운다)
-    detect_failed: bool        # analyze 가 재시도까지 실패 — "지킬 것 없음"과 구분 (검증 불가). 이름은 예전 detect 호환
-    verify_failed: bool        # verify 호출이 재시도까지 실패 — "보존됨"과 구분 (검증 불가)
+    detect_failed: bool        # analyze 호출 실패 — "지킬 것 없음"과 구분 (검증 불가). 이름은 예전 detect 호환
+    verify_failed: bool        # verify · 개수 세기 호출 실패 — "보존됨"과 구분 (검증 불가)
+    same_product: dict         # 새 검사 (12-25, 기본 꺼짐) {"verdict", "checks"} — 옛 검사를 쓰면 없음
     item_texts: list           # 원본 물건 위 글자 [{text, x1..}] → generate 프롬프트
     text_level: str | None     # analyze 가 본 물건 위 글자 수준: none | simple | dense(잔글씨·원본에서도 못 읽음) (실패면 None)
     item_box: dict | None      # 원본에서 물건 위치 (0-1000) — 오리기 범위 (배경 교체 · item_dino)
@@ -37,10 +36,7 @@ class State(TypedDict, total=False):
     pieces_overlap: bool       # analyze: 세트 구성품끼리 겹쳐 가려짐 — 기록만 (10-11)
     item_count: int            # 팔려는 물건 개수 — analyze 판단, 사용자가 고르면 고른 수, eval 은 정답.
                                #   2개 이상이면 구도 문장을 붙이지 않는다 (10-03 CD 2장)
-    gate_retried: bool         # verify 게이트 실패로 재생성을 이미 1회 했나
-    gate_note: str             # 그 재생성 때 프롬프트에 붙인 "사라진 하자" 목록
     added_text: list           # 생성본에 새로 생긴 글자 · 로고 (원본에 없던 것) — 있으면 게이트 실패
-    gate_added_text: list      # 게이트에서 떨어진 생성본의 added_text (재생성 · 배경 교체 뒤에도 남긴다)
     mode: str                  # "generate" | "composite"(원본 물건 + 배경만 교체) | "composite_failed"
                                #   | "original"(원본 그대로 — inside_view 등)
     composite_reason: str | None   # 생성하지 않은 이유: user_choice (판매자가 [배경만 바꾸기], 10-11 — 생성 전 판단은 지웠다)
@@ -48,8 +44,9 @@ class State(TypedDict, total=False):
     composite_error: str | None
     result: bytes
     result_name: str
-    gen_attempts: int          # ⭐ generate 시도 횟수 (재생성 게이트용)
-    photo_check: dict          # ⭐ {"valid": bool, "reason": str} - 구도/자막 검사
+    gen_attempts: int          # 늘 1 — 자동 재생성은 12-23 에 지웠다 (옛 기록과 같은 칸)
+    photo_check: dict          # ⭐ {"valid": bool | None(확인 못 함), "reason": str} - 구도/자막 검사
+    verify_job: Future         # validate_result 가 미리 시작한 verify — verify 노드가 받는다 (12-23, check_photo 와 동시에)
     guard_report: list         # 기준 밖인 관측 신호 목록 (전부 soft) - asdict(GuardResult)
     visual_similarity: float | None   # ⭐ DINOv2 코사인 유사도 (이미지 전체)
     item_similarity: float | None     # 누끼 딴 물건끼리의 DINOv2 유사도 (item_dino 가드)
@@ -62,7 +59,7 @@ class State(TypedDict, total=False):
                                # 없으면 LangGraph 가 버려서 accessory 처리 · 세트 판단이 늘 빈 목록이었다)
     set_views: int             # 세트 생성에 실제로 넣은 참고 사진 수 — 개수 게이트가 같은 범위만 센다 (10-09)
     count_mismatch: list       # 세트 개수 게이트에서 다른 종류 [{what, want, got}] (10-09)
-    gen_prompts: list          # 시도마다 실제 보낸 생성 프롬프트 — 배경 교체로 끝나면 prompt_used 가 덮여서 (10-09)
+    gen_prompts: list          # 실제 보낸 생성 프롬프트 — 배경 교체로 끝나면 prompt_used 가 덮여서 (10-09)
     rep_pieces: list           # 대표사진 조각 [(종류, 1)] — 본체 하나 (apply_selection, 10-11)
     detail_pieces: list        # 대표사진에서 뺀 구성품 [{what, count}] — 상세 · 인증용 목록 (10-10)
     user_mode: str | None      # 판매자가 고른 기능 — "generate" | "composite" | None(분석 판단대로) (10-11)
@@ -82,28 +79,13 @@ class State(TypedDict, total=False):
     arrange: str               # 판매자 요청 한 줄 (clean_arrange 통과, 10-12) — 놓는 방법 · 구도만
 
 
-ANALYZE_ATTEMPTS = 2
-DETECT_RETRY_DELAY_S = 1.0   # 429/일시 장애가 바로 또 나지 않게 잠깐 쉰다 (verify 도 같이 씀)
-VERIFY_ATTEMPTS = 2
-
-
-def _with_retry(fn, label: str, attempts: int):
-    """VLM 호출 재시도 — 다시 해 볼 만한 실패(retryable)만, 사이에 잠깐 쉰다. 끝내 실패하면 마지막 예외를 올린다."""
-    for attempt in range(1, attempts + 1):
-        try:
-            return fn()
-        except Exception as e:
-            logger.warning(f"[{label}] 실패 ({attempt}/{attempts}): {e}")
-            if not retryable(e) or attempt == attempts:
-                raise
-            time.sleep(DETECT_RETRY_DELAY_S)
-
-
 def _result_name(s: State) -> str:
     return f"{s['file_id']}_{s['preset_key']}.jpg"
 
 
 _POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="pipeline")
+# verify 는 안에서 _POOL 에 일을 맡기고 기다린다 — 같은 풀이면 서로 자리를 기다릴 수 있어 따로 둔다
+_VERIFY_POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="pipeline-verify")
 # 로컬 OCR(EasyOCR)은 워커 1개 — 누끼 자리를 뺏지 않고, Reader 를 여러 스레드가 동시에 쓰지 않게
 # (EasyOCR 은 스레드 안전을 보장하지 않는다).
 _OCR_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ocr")

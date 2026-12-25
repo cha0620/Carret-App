@@ -1,5 +1,7 @@
 # app/services/imageutil.py
 import io
+
+import numpy as np
 from PIL import Image, ImageOps
 
 from app.core.config import settings
@@ -20,4 +22,26 @@ def normalize(data: bytes, max_side: int | None = None) -> bytes:
     img.thumbnail((max_side, max_side))      # 크면 줄이고, 작으면 그대로
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=settings.image_quality)
+    return buf.getvalue()
+
+
+def trim_bars(data: bytes) -> bytes:
+    """화면 캡처의 위아래 검은 여백을 자른다 (12-25: 덩크 — 신발이 작게 들어가 깔창 · 끈이 뭉개졌다).
+    위아래에 다 있을 때만 — 그냥 어두운 배경 사진은 그대로 둔다. 아래쪽 홈 막대(가는 흰 줄)는 여백으로 친다."""
+    img = Image.open(io.BytesIO(data)).convert("RGB")
+    a = np.asarray(img).max(axis=2)
+    bar = (a <= 6).mean(axis=1) >= 0.99       # 줄 전체가 완전한 검정 — 느슨하면 검은 배경의 병목처럼 좁은 부분이 잘린다
+    content = np.flatnonzero(~bar)
+    if not len(content):
+        return data
+    top, bottom = int(content[0]), int(content[-1]) + 1
+    h = img.height
+    # 여백 안의 가는 줄(홈 막대)은 건너뛴다 — 끝에서 가장 가까운 "두꺼운" 내용까지
+    thick = [r for r in np.split(content, np.flatnonzero(np.diff(content) > 1) + 1) if len(r) > h * 0.02]
+    if thick:
+        top, bottom = int(thick[0][0]), int(thick[-1][-1]) + 1
+    if top < h * 0.05 or h - bottom < h * 0.05 or bottom - top < h * 0.2:
+        return data
+    buf = io.BytesIO()
+    img.crop((0, top, img.width, bottom)).save(buf, format="JPEG", quality=95)
     return buf.getvalue()

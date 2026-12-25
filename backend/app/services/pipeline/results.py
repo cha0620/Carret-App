@@ -31,15 +31,15 @@ def save_inspect(s: State) -> dict:
             "text_level": s.get("text_level"),
             "item_box": s.get("item_box"),                     # 누끼 비교(그래프 밖)가 원본을 오릴 범위
             "item_count": s.get("item_count"),
-            "added_text": s.get("added_text") or [], "gate_added_text": s.get("gate_added_text") or [],
+            "added_text": s.get("added_text") or [],
             "sell": s.get("sell"), "leave_out": s.get("leave_out") or [],
             "mode": s.get("mode", "generate"),
             "composite_reason": s.get("composite_reason"),
             "user_mode": s.get("user_mode"),
-            "gate_retried": s.get("gate_retried", False),
             "composite_error": s.get("composite_error"),
             "checks": s.get("checks", []),
-            "gate_checks": s.get("gate_checks", []),
+            "same_product": s.get("same_product"),
+            "count_mismatch": s.get("count_mismatch") or [],
             "gate_passed": s.get("gate_passed"),
             "visual_similarity": s.get("visual_similarity"),   # ⭐
             "item_similarity": s.get("item_similarity"),

@@ -25,7 +25,7 @@
   .labels button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 8px 14px;
                    font: inherit; cursor: pointer; }
   .labels button.on { border-color: var(--accent); background: var(--soft); font-weight: 600; }
-  .labels button[data-k="same"].on { border-color: var(--green); }
+  .labels button[data-k="same"].on, .labels button[data-k="disclose"].on { border-color: var(--green); }
   kbd { font-size: 0.8em; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
   textarea { width: 100%; box-sizing: border-box; min-height: 48px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
   .nav { display: flex; gap: 8px; margin-top: 10px; }
@@ -39,6 +39,11 @@
   .inputs figure.fed { border-color: var(--accent); }
   .inputs img { height: 180px; max-width: 260px; object-fit: contain; display: block; cursor: zoom-in; }
   .inputs figcaption { font-size: 0.75em; color: var(--muted); text-align: center; max-width: 260px; word-break: break-all; }
+  [hidden] { display: none !important; }
+  .info { display: flex; gap: 14px; margin: 10px 0; background: var(--card); border-radius: 10px; padding: 10px; font-size: 0.9em; }
+  .info > img { width: 200px; height: 200px; flex: 0 0 auto; object-fit: contain; background: #fff; border: 1px solid var(--line); border-radius: 6px; cursor: zoom-in; }
+  .info p { margin: 0 0 4px; white-space: pre-line; overflow-wrap: anywhere; }
+  .info .q { color: var(--muted); }
   #big { position: fixed; inset: 0; z-index: 5; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; cursor: zoom-out; }
   #big img { max-width: 96vw; max-height: 96vh; }
   @media (max-width: 700px) { .pair { grid-template-columns: 1fr; } }
@@ -50,6 +55,7 @@
   <span id="count"></span>
   <div class="bar"><i id="bar"></i></div>
   <label><input type="checkbox" id="skip-done" checked> 단 것 건너뛰기</label>
+  <label><input type="checkbox" id="only-diff"> 다름만 보기</label>
 </header>
 <main id="main">
   <p class="meta" id="meta"></p>
@@ -60,9 +66,11 @@
     <figure><img id="orig" alt="원본"><figcaption>원본</figcaption></figure>
     <figure><img id="res" alt="결과"><figcaption>결과 (AI 생성)</figcaption></figure>
   </div>
+  <section id="info" class="info" hidden></section>
   <p><b>결과 속 물건이 원본과 같은가?</b> 배경 · 조명 · 각도 정리는 괜찮다 — 물건 자체만 본다.</p>
   <div class="labels">
     <button data-k="same"><kbd>1</kbd> 같음</button>
+    <button data-k="disclose"><kbd>7</kbd> 같음 + 꼭 적기 (택 · 상자 · 흠집이 빠짐)</button>
     <button data-k="added"><kbd>2</kbd> 추가 (없던 것이 생김)</button>
     <button data-k="missing"><kbd>3</kbd> 누락 (있던 것이 사라짐)</button>
     <button data-k="changed"><kbd>4</kbd> 변형 (로고 · 글자 · 색 · 모양이 바뀜)</button>
@@ -76,28 +84,58 @@
     <button class="ghost" id="next">건너뛰기 <kbd>→</kbd></button>
   </div>
   <p id="status"></p>
-  <p class="help">사진을 누르면 크게(위아래로) 보기 · <kbd>Z</kbd> 같은 기능. 같음을 누르면 나머지가 꺼지고, 다른 칸을 누르면 같음이 꺼진다.
+  <p class="help">사진을 누르면 크게(위아래로) 보기 · <kbd>Z</kbd> 같은 기능. 몸체의 일부가 사라졌으면 누락, 떼어 내거나 따로 주는 것이 빠졌으면 꼭 적기.
+    같음을 누르면 나머지가 꺼지고, 다른 칸을 누르면 같음이 꺼진다.
     자동 검사 결과는 일부러 보여 주지 않는다 (판단이 흐려지지 않게).</p>
 </main>
 <script>
 const $ = id => document.getElementById(id);
-let cases = [], labels = {}, i = 0, cur = {};
+let all = [], cases = [], labels = {}, i = 0, cur = {};
 
 function setFlags(f) {
-  cur = { same: false, added: false, missing: false, changed: false, unsure: false, view_missing: false, ...f };
+  cur = { same: false, added: false, missing: false, changed: false, unsure: false, view_missing: false, disclose: false, ...f };
   document.querySelectorAll('.labels button').forEach(b => b.classList.toggle('on', !!cur[b.dataset.k]));
 }
 function toggle(k) {
   const v = !cur[k];
-  if (k === 'same' && v) setFlags({ same: true });
+  if (k === 'same' && (v || cur.disclose)) setFlags({ same: true });   // 꼭 적기에서 1번 → 그냥 같음
+  else if (k === 'disclose') setFlags(v ? { same: true, disclose: true } : {});
   else if (k === 'unsure' || k === 'view_missing') setFlags({ ...cur, [k]: v });   // 원인 칸은 같음/다름과 따로
-  else setFlags({ ...cur, [k]: v, ...(v && k !== 'same' ? { same: false } : {}) });
+  else setFlags({ ...cur, [k]: v, ...(v && k !== 'same' ? { same: false, disclose: false } : {}) });
+}
+function enlarge(src) {
+  $('big').replaceChildren(Object.assign(document.createElement('img'), { src })); $('big').style.display = 'flex';
+}
+function showInfo(c) {
+  const n = c.info, box = $('info'); box.replaceChildren(); box.hidden = !n;
+  if (!n) return;
+  // 비교 중인 실험은 다 채점할 때까지 무엇을 넣었는지 숨긴다 — 알고 보면 판단이 흐려진다
+  const hide = c.compare && all.some(x => x.compare && !labels[x.id]);
+  const text = document.createElement('div');
+  const line = (k, v, cls) => { const p = document.createElement('p'); if (cls) p.className = cls;
+    const b = document.createElement('b'); b.textContent = k + ' '; p.append(b, v); text.append(p); };
+  line('만든 때', `${n.at || '기록 없음'} (한국 시간)${n.sec ? ` · ${Math.round(n.sec)}초` : ''}`);
+  line('모델', n.model || '기록 없음');
+  const s = n.sketch;
+  if (s && s.path) {
+    const im = document.createElement('img'); im.src = '/data/' + s.path; im.alt = '선 그림'; im.onclick = () => enlarge(im.src); box.append(im);
+  }
+  line('선 그림', !s ? '안 넣음' : !s.name ? '넣음 — 어떤 그림인지 기록이 없음'
+    : s.name + (!s.path ? ' — 지금은 파일이 없음' : s.changed ? ' — 이 결과를 만든 뒤 파일이 바뀌어 그때 그림과 다를 수 있음' : ''));
+  if (hide) line('넣은 사진 · 프롬프트', '비교 실험이라 이 실험의 채점이 다 끝나면 보여요', 'q');
+  else {
+    line('넣은 사진', n.fed.join(', '));
+    n.prompts.forEach((p, k) => line(n.prompts.length > 1 ? `프롬프트 ${k + 1}차` : '프롬프트', p.ko || p.en + ' (번역 없음)'));
+    line('실행', n.run, 'q');
+  }
+  box.append(text);
 }
 function show() {
   const done = cases.filter(c => labels[c.id]).length;
-  $('count').textContent = `${done} / ${cases.length} 장`;
+  $('count').textContent = $('only-diff').checked ? `다름 ${cases.length ? i + 1 : 0} / ${cases.length} 장` : `${done} / ${cases.length} 장`;
   $('bar').style.width = (cases.length ? 100 * done / cases.length : 0) + '%';
-  if (!cases.length) { $('meta').textContent = '라벨 대상이 없어요'; return; }
+  $('main').querySelectorAll('.pair, .labels, .nav').forEach(e => { e.hidden = !cases.length; });
+  if (!cases.length) { $('meta').textContent = '보여 줄 사진이 없어요'; $('inputs').replaceChildren(); $('info').hidden = true; return; }
   if (document.activeElement) document.activeElement.blur();   // 저장 뒤 숫자 키가 메모에 들어가지 않게
   window.scrollTo(0, 0);
   const c = cases[i];
@@ -107,12 +145,13 @@ function show() {
   $('inputs').replaceChildren(...ins.map(x => {
     const f = document.createElement('figure'); f.className = x.fed ? 'fed' : '';
     const im = document.createElement('img'); im.src = '/data/' + x.path; im.loading = 'lazy';
-    im.onclick = () => { $('big').replaceChildren(Object.assign(document.createElement('img'), { src: im.src })); $('big').style.display = 'flex'; };
+    im.onclick = () => enlarge(im.src);
     const cap = document.createElement('figcaption'); cap.textContent = x.name + (c.blind ? '' : x.fed ? ' · 들어감' : ' · 안 들어감');
     f.append(im, cap); return f;
   }));
   $('orig').src = '/runs/' + c.original;
   $('res').src = '/runs/' + c.result;
+  showInfo(c);
   const l = labels[c.id] || {};
   setFlags(l);
   $('memo').value = l.memo || '';
@@ -131,6 +170,9 @@ async function save() {
   if (!['same', 'added', 'missing', 'changed', 'unsure'].some(k => cur[k])) {
     $('status').textContent = '하나는 골라 주세요 (같음 · 추가 · 누락 · 변형 · 모르겠음)'; return;
   }
+  if (cur.disclose && !$('memo').value.trim()) {
+    $('status').textContent = '무엇을 꼭 적어야 하는지 메모에 써 주세요 — 예: 택 없어짐'; $('memo').focus(); return;
+  }
   try {
     const r = await fetch('/api/label', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: c.id, ...cur, memo: $('memo').value }) });
@@ -146,7 +188,7 @@ $('big').onclick = () => { $('big').style.display = 'none'; };
 document.querySelectorAll('.pair img').forEach(im => im.onclick = () => $('main').classList.toggle('zoom'));
 document.addEventListener('keydown', e => {
   if (e.target === $('memo')) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } return; }
-  const k = { 1: 'same', 2: 'added', 3: 'missing', 4: 'changed', 5: 'unsure', 6: 'view_missing' }[e.key];
+  const k = { 1: 'same', 2: 'added', 3: 'missing', 4: 'changed', 5: 'unsure', 6: 'view_missing', 7: 'disclose' }[e.key];
   if (k) toggle(k);
   else if (e.key === 'Enter') save();
   else if (e.key === 'ArrowRight') go(1);
@@ -154,11 +196,20 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'z' || e.key === 'Z') $('main').classList.toggle('zoom');
 });
 fetch('/api/cases').then(r => r.json()).then(d => {
-  cases = d.cases; labels = d.labels;
+  all = d.cases; labels = d.labels;
+  $('only-diff').checked = location.hash === '#different';
+  pick();
+});
+function pick() {   // 목록은 켤 때 정한다 — 보다가 고쳐도 그 자리에서 사라지지 않게
+  const only = $('only-diff').checked;
+  const diff = l => l && !l.same && !l.unsure && (l.added || l.missing || l.changed);
+  cases = only ? all.filter(c => diff(labels[c.id])) : all;
+  $('skip-done').checked = !only;   // 다름만 볼 땐 모두 이미 단 것이다
   const first = cases.findIndex(c => !labels[c.id]);
   i = first < 0 ? 0 : first;
   show();
-});
+}
+$('only-diff').onchange = pick;
 </script>
 </body>
 </html>
