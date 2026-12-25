@@ -45,6 +45,7 @@ CALL_IMAGES = {
     "check_photo": "생성 결과 1장",
     "verify": "생성 결과 1장 (원본은 마크 목록 글로만)",
     "verify_combined": "원본 + 생성 결과",
+    "same_product": "생성에 쓴 상품 사진 전부 + 생성 결과",
     "added_text": "원본 + 생성 결과",
     "count_pieces": "생성 결과 1장",
     "photo_review": "올린 상품 사진",

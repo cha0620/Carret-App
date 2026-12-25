@@ -163,6 +163,11 @@ def prep_check_prompt(things: list[str]) -> str:
     return get_prompt_text("prep_check", fallback=frag("prep_check"), lines=lines)
 
 
+def same_product_prompt() -> str:
+    """같은 상품인가 (12-25, settings.verify_same_product) — 생성에 쓴 상품 사진 전부 + 결과를 같이 본다."""
+    return get_prompt_text("same_product", fallback=frag("same_product"))
+
+
 def added_text_prompt() -> str:
     return get_prompt_text("added_text", fallback=frag("added_text"))
 

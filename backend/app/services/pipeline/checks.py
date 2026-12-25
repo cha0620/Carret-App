@@ -218,7 +218,21 @@ def verify(s: State) -> dict:
         return {"checks": [], "verify_failed": True, "gate_passed": False, "added_text": [], "verify_job": None}
 
 
+def _verify_same_product(s: State, saved: bytes) -> dict:
+    """새 검사 (settings.verify_same_product, 12-25) — 로고가 없는 물건도 본다. 다름 · 확인 못 함은 통과가 아니다."""
+    try:
+        got = detector.same_product([s["original"], *_extra_views(s)], saved)
+    except Exception as e:
+        logger.warning(f"[same_product] 실패 — 확인 못 함: {e}")
+        got = {"verdict": "unknown", "checks": []}
+    logger.info(f"[same_product] {got['verdict']} {[c for c in got['checks'] if c['answer'] != 'same']}")
+    return {"same_product": got, "checks": [], "added_text": [], "verify_failed": got["verdict"] == "unknown",
+            "gate_passed": got["verdict"] in ("same", "disclose")}
+
+
 def _run_verify(s: State, saved: bytes) -> dict:
+    if settings.verify_same_product and s.get("mode", "generate") == "generate":
+        return _verify_same_product(s, saved)
     out = _verify_marks(s, saved)
     # 세트 프롬프트(앱 기본, 10-09)면 개수 게이트도 같이
     if ((settings.count_gate or s.get("clean_prompt") == "set") and s.get("mode", "generate") == "generate"

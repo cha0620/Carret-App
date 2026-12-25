@@ -613,6 +613,38 @@ def verify_combined(original: bytes, result: bytes, anchors: list, item: str = "
     return checks, added
 
 
+SAME_ASKS = ("logo_text", "shape_parts", "color_material", "added", "count")
+SAME_ANSWERS = ("different", "unknown", "disclose", "same")   # 앞에 있을수록 전체 판정을 이긴다
+
+
+def same_product(photos: list[bytes], result: bytes) -> dict:
+    """생성에 쓴 상품 사진 전부와 결과를 같이 보고 같은 상품인지 (12-25, VLM 1회).
+    반환: {"verdict": same | disclose | different | unknown, "checks": [{ask, answer, what, where}]}.
+    전체 판정은 모델에게 묻지 않고 다섯 답에서 계산한다. 답이 하나라도 빠지거나 모르는 값이면 예외 (호출부가 "확인 못 함"으로)."""
+    prompt = P.same_product_prompt()
+    parts = []
+    for i, b in enumerate(photos, 1):
+        parts += [f"Seller photo {i}:", image_part(b, "image/jpeg", "same_product")]
+    with observe("same_product", as_type="generation", model=vlm_model("same_product"), input=prompt) as obs:
+        resp = get_client().models.generate_content(
+            model=vlm_model("same_product"),
+            contents=[*parts, "Redrawn photo:", image_part(result, "image/jpeg", "same_product"), prompt],
+            config=types.GenerateContentConfig(temperature=0, response_mime_type="application/json",
+                                               thinking_config=thinking("same_product")),
+        )
+        data = parse_json(resp.text)
+        if obs is not None:
+            obs.update(output=data, usage_details=_usage(resp))
+    raw = data.get("checks") if isinstance(data, dict) else None
+    by = {c.get("ask"): c for c in raw if isinstance(c, dict)} if isinstance(raw, list) else {}
+    if any(by.get(a, {}).get("answer") not in SAME_ANSWERS for a in SAME_ASKS):
+        raise ValueError(f"same_product: 빠지거나 모르는 답: {str(data)[:200]}")
+    checks = [{"ask": a, "answer": by[a]["answer"], "what": _text(by[a].get("what")), "where": _text(by[a].get("where"))}
+              for a in SAME_ASKS]
+    answers = {c["answer"] for c in checks}
+    return {"verdict": next(v for v in SAME_ANSWERS if v in answers), "checks": checks}
+
+
 def count_pieces(original: bytes, result: bytes, kinds: list[str]) -> list[int]:
     """생성본에 보이는 구성품 종류별 개수 (10-09, VLM 1회 · 두 장). kinds 순서대로 정수 목록.
     응답이 깨지면 예외 — 호출부가 "확인 못 함"(verify_failed)으로."""

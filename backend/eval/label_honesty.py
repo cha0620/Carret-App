@@ -6,6 +6,7 @@
     python eval/label_honesty.py              # http://localhost:8002 — 원본 · 결과 나란히, 키보드로 라벨
     python eval/label_honesty.py --all        # 게이트 탈락 · 검사 안 한 생성본까지
     python eval/label_honesty.py --all --runs picks-flash-1011   # 이 실행만 (10-11 지금 파이프라인)
+    python eval/label_honesty.py --blind --cases eval/data/verify_candidates_1225.json   # 고른 목록만 (옛 결과 · 중간 시도 포함)
 
 대상: results/runs/*/storage 의 inspect 중 mode=generate (기본은 gate_passed=True 만 — 보증 대상).
 라벨: data/honesty_labels.json {case_id: {"same": bool, "added": bool, "missing": bool, "changed": bool,
@@ -18,6 +19,7 @@ import json
 import random
 import sqlite3
 import time
+from datetime import datetime
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,6 +28,7 @@ HERE = Path(__file__).resolve().parent
 RUNS = HERE / "results" / "runs"
 LABELS = HERE / "data" / "honesty_labels.json"
 DATA = HERE / "data"
+PROMPT_KO = DATA / "prompt_ko.json"   # {영어 프롬프트: 한국어} — 채점 화면에 같이 보여 준다
 EXCLUDE = DATA / "honesty_exclude.json"   # {case_id: 이유} — 입력 설정이 틀려 판정 대상이 아닌 것
 FLAGS = ("same", "added", "missing", "changed", "unsure", "view_missing", "disclose")   # view_missing: 원본에 그 구도 사진이 없어서 (원인, 10-11)
 # disclose: 같음 + 꼭 적기 — 택 · 상자처럼 빠졌지만 구매자가 알아야 하는 것 (12-25, docs/listing-difference-plan.ko.md). same 도 같이 참
@@ -97,6 +100,42 @@ def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict
     return out
 
 
+def gen_info(c: dict) -> dict:
+    """이 결과를 언제 · 무엇으로 만들었나 (12-25 사용자) — 실행 기록에서. 없는 것은 비워 둔다 (지어내지 않는다)."""
+    run_dir = RUNS / c["id"].split("/", 1)[0]
+    out = {"run": run_dir.name, "at": None, "model": None, "sec": None, "sketch": None, "prompts": [], "fed": c["photos"]}
+    try:
+        with sqlite3.connect(run_dir / "carret.db") as con:
+            row = con.execute("select datetime(created_at, '+9 hours') from results where file_id = ?",
+                              (Path(c.get("inspect") or c["result"]).name[:32],)).fetchone()
+        out["at"] = row and row[0][:16]
+    except sqlite3.Error:
+        pass
+    try:
+        x = next(x for x in json.loads((run_dir / "posts.json").read_text(encoding="utf-8")) if x["main"] == c["main"])
+    except (OSError, ValueError, StopIteration):
+        return out
+    prompts = x.get("gen_prompts") or ([x["prompt_used"]] if x.get("prompt_used") else [])
+    ko = json.loads(PROMPT_KO.read_text(encoding="utf-8")) if PROMPT_KO.exists() else {}
+    out |= {"model": x.get("model"), "sec": x.get("elapsed_s"), "prompts": [{"en": p, "ko": ko.get(p)} for p in prompts]}
+    if any("line drawing" in p for p in prompts):
+        name = x.get("planned_ref") and Path(x["planned_ref"]).stem + ".png"
+        f = DATA / "refs" / "sketch" / (name or "")
+        made = datetime.fromisoformat(out["at"] + "+09:00").timestamp() if out["at"] else None
+        out["sketch"] = {"name": name, "path": f"refs/sketch/{name}" if name and f.exists() else None,
+                         # 만든 뒤 선 그림 파일이 바뀌었으면 화면의 그림은 그때 것이 아닐 수 있다
+                         "changed": bool(name and f.exists() and made and f.stat().st_mtime > made)}
+    return out
+
+
+def listed_cases(path: Path) -> list[dict]:
+    """미리 고른 목록 (실험 2, 12-25) — 화면이 찾지 못하는 옛 결과 · 중간 시도 사진. 원본 · 결과는 runs/ 안의 경로."""
+    return [{"id": c["id"], "run": c["id"].split("/", 1)[0], "item": c.get("item") or "", "source": c["main"],
+             "post": c.get("post"), "info": gen_info(c), "compare": bool(c.get("compare")), "original": c["original"], "result": c["result"],
+             "inputs": [{"path": f"images/{p}", "name": p, "fed": True} for p in c["photos"]]}
+            for c in json.loads(path.read_text(encoding="utf-8"))]
+
+
 def _post_of(c: dict) -> str | None:
     """이 결과의 게시글 — 한 실행에 게시글이 여럿이면 주 사진으로 찾는다 (12-25: 첫 게시글로 봐서 다른 상품 사진이 나갔다).
     못 찾으면 None — 틀린 사진을 보여 주느니 비운다."""
@@ -123,7 +162,9 @@ def blinded(case_list: list[dict]) -> list[dict]:
             by_post.setdefault(e["post"], []).append({"path": f"images/{e['file']}", "name": e["file"], "fed": False})
     out = []
     for c in case_list:
-        out.append({**c, "blind": True, "inputs": by_post.get(_post_of(c), [])})
+        # 고른 목록은 게시글을 이미 안다 — 게시글이 없는 옛 사진 한 장짜리는 넣은 사진을 그대로
+        ins = (by_post.get(c["post"]) or c["inputs"]) if "post" in c else by_post.get(_post_of(c), [])
+        out.append({**c, "blind": True, "inputs": [{**x, "fed": False} for x in ins]})
     random.Random("blind").shuffle(out)
     return out
 
@@ -222,6 +263,7 @@ def main():
     ap.add_argument("--port", type=int, default=8002)
     ap.add_argument("--all", action="store_true", help="게이트 탈락 · 검사 안 한 생성본까지")
     ap.add_argument("--runs", default="", help="이 실행만 (쉼표, * 가능) — 예: picks-flash-1011 · cmp-*")
+    ap.add_argument("--cases", type=Path, default=None, help="미리 고른 목록 파일만 (--all · --runs 대신)")
     ap.add_argument("--blind", action="store_true", help="방식을 숨기고 섞어서 채점 (run_compare.py 비교용)")
     ap.add_argument("--summary", action="store_true", help="서버 없이 라벨 집계만")
     ap.add_argument("--labels", type=Path, default=None, help="라벨 파일 (기본 data/honesty_labels.json — 시험용으로 바꿀 때)")
@@ -229,7 +271,7 @@ def main():
     if a.labels:
         global LABELS
         LABELS = a.labels
-    cl = cases(a.all, [r for r in a.runs.split(",") if r])
+    cl = listed_cases(a.cases) if a.cases else cases(a.all, [r for r in a.runs.split(",") if r])
     if a.summary:
         print(json.dumps(summary(cl, load_labels()), ensure_ascii=False, indent=1))
         return

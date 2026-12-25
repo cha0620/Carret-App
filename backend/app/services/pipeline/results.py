@@ -38,6 +38,7 @@ def save_inspect(s: State) -> dict:
             "user_mode": s.get("user_mode"),
             "composite_error": s.get("composite_error"),
             "checks": s.get("checks", []),
+            "same_product": s.get("same_product"),
             "count_mismatch": s.get("count_mismatch") or [],
             "gate_passed": s.get("gate_passed"),
             "visual_similarity": s.get("visual_similarity"),   # ⭐

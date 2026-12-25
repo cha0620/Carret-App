@@ -39,6 +39,7 @@ DEFAULT_THINKING: dict[str, str | int] = {
     "objects": 4096,              # 여러 장을 물건별로 묶기 + 각도 (10-04, views 를 대신)
     "added_text": 2048,           # 없던 글자 검사 (두 장 비교) — verify 와 같은 상한
     "verify_combined": 3072,      # verify + added_text 한 호출 (10-05) — 둘을 합친 만큼보다 조금 작게
+    "same_product": 3072,         # 같은 상품인가 (12-25) — 다섯 가지를 한 번에 보니 verify 보다 조금 넉넉히
     "components": 512,
     "layout_plan": 1024,
     "sell_read": 2048,            # 판매글 장부 채우기 (12-22) — 작은 흠집 · 글자를 보니 기본 모델 · 기본 해상도, 폭주 상한만

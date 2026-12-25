@@ -28,6 +28,7 @@ class State(TypedDict, total=False):
     watermark: str | None      # analyze: none | background | on_item (관측만 — 합성 모드는 물건 위 워터마크를 못 지운다)
     detect_failed: bool        # analyze 호출 실패 — "지킬 것 없음"과 구분 (검증 불가). 이름은 예전 detect 호환
     verify_failed: bool        # verify · 개수 세기 호출 실패 — "보존됨"과 구분 (검증 불가)
+    same_product: dict         # 새 검사 (12-25, 기본 꺼짐) {"verdict", "checks"} — 옛 검사를 쓰면 없음
     item_texts: list           # 원본 물건 위 글자 [{text, x1..}] → generate 프롬프트
     text_level: str | None     # analyze 가 본 물건 위 글자 수준: none | simple | dense(잔글씨·원본에서도 못 읽음) (실패면 None)
     item_box: dict | None      # 원본에서 물건 위치 (0-1000) — 오리기 범위 (배경 교체 · item_dino)
