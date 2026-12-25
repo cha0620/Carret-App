@@ -25,7 +25,7 @@
   .labels button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 8px 14px;
                    font: inherit; cursor: pointer; }
   .labels button.on { border-color: var(--accent); background: var(--soft); font-weight: 600; }
-  .labels button[data-k="same"].on { border-color: var(--green); }
+  .labels button[data-k="same"].on, .labels button[data-k="disclose"].on { border-color: var(--green); }
   kbd { font-size: 0.8em; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
   textarea { width: 100%; box-sizing: border-box; min-height: 48px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; font: inherit; }
   .nav { display: flex; gap: 8px; margin-top: 10px; }
@@ -63,6 +63,7 @@
   <p><b>결과 속 물건이 원본과 같은가?</b> 배경 · 조명 · 각도 정리는 괜찮다 — 물건 자체만 본다.</p>
   <div class="labels">
     <button data-k="same"><kbd>1</kbd> 같음</button>
+    <button data-k="disclose"><kbd>7</kbd> 같음 + 꼭 적기 (택 · 상자 · 흠집이 빠짐)</button>
     <button data-k="added"><kbd>2</kbd> 추가 (없던 것이 생김)</button>
     <button data-k="missing"><kbd>3</kbd> 누락 (있던 것이 사라짐)</button>
     <button data-k="changed"><kbd>4</kbd> 변형 (로고 · 글자 · 색 · 모양이 바뀜)</button>
@@ -76,7 +77,8 @@
     <button class="ghost" id="next">건너뛰기 <kbd>→</kbd></button>
   </div>
   <p id="status"></p>
-  <p class="help">사진을 누르면 크게(위아래로) 보기 · <kbd>Z</kbd> 같은 기능. 같음을 누르면 나머지가 꺼지고, 다른 칸을 누르면 같음이 꺼진다.
+  <p class="help">사진을 누르면 크게(위아래로) 보기 · <kbd>Z</kbd> 같은 기능. 몸체의 일부가 사라졌으면 누락, 떼어 내거나 따로 주는 것이 빠졌으면 꼭 적기.
+    같음을 누르면 나머지가 꺼지고, 다른 칸을 누르면 같음이 꺼진다.
     자동 검사 결과는 일부러 보여 주지 않는다 (판단이 흐려지지 않게).</p>
 </main>
 <script>
@@ -84,14 +86,15 @@ const $ = id => document.getElementById(id);
 let cases = [], labels = {}, i = 0, cur = {};
 
 function setFlags(f) {
-  cur = { same: false, added: false, missing: false, changed: false, unsure: false, view_missing: false, ...f };
+  cur = { same: false, added: false, missing: false, changed: false, unsure: false, view_missing: false, disclose: false, ...f };
   document.querySelectorAll('.labels button').forEach(b => b.classList.toggle('on', !!cur[b.dataset.k]));
 }
 function toggle(k) {
   const v = !cur[k];
-  if (k === 'same' && v) setFlags({ same: true });
+  if (k === 'same' && (v || cur.disclose)) setFlags({ same: true });   // 꼭 적기에서 1번 → 그냥 같음
+  else if (k === 'disclose') setFlags(v ? { same: true, disclose: true } : {});
   else if (k === 'unsure' || k === 'view_missing') setFlags({ ...cur, [k]: v });   // 원인 칸은 같음/다름과 따로
-  else setFlags({ ...cur, [k]: v, ...(v && k !== 'same' ? { same: false } : {}) });
+  else setFlags({ ...cur, [k]: v, ...(v && k !== 'same' ? { same: false, disclose: false } : {}) });
 }
 function show() {
   const done = cases.filter(c => labels[c.id]).length;
@@ -131,6 +134,9 @@ async function save() {
   if (!['same', 'added', 'missing', 'changed', 'unsure'].some(k => cur[k])) {
     $('status').textContent = '하나는 골라 주세요 (같음 · 추가 · 누락 · 변형 · 모르겠음)'; return;
   }
+  if (cur.disclose && !$('memo').value.trim()) {
+    $('status').textContent = '무엇을 꼭 적어야 하는지 메모에 써 주세요 — 예: 택 없어짐'; $('memo').focus(); return;
+  }
   try {
     const r = await fetch('/api/label', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: c.id, ...cur, memo: $('memo').value }) });
@@ -146,7 +152,7 @@ $('big').onclick = () => { $('big').style.display = 'none'; };
 document.querySelectorAll('.pair img').forEach(im => im.onclick = () => $('main').classList.toggle('zoom'));
 document.addEventListener('keydown', e => {
   if (e.target === $('memo')) { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } return; }
-  const k = { 1: 'same', 2: 'added', 3: 'missing', 4: 'changed', 5: 'unsure', 6: 'view_missing' }[e.key];
+  const k = { 1: 'same', 2: 'added', 3: 'missing', 4: 'changed', 5: 'unsure', 6: 'view_missing', 7: 'disclose' }[e.key];
   if (k) toggle(k);
   else if (e.key === 'Enter') save();
   else if (e.key === 'ArrowRight') go(1);

@@ -35,7 +35,10 @@ def _model_args(model: str) -> tuple[int, dict]:
     if "seedream" in model:
         # seedream v5 pro edit (10-12): 10장까지 · 기본 auto_2K 는 장당 $0.135 → 1K($0.0675 + 추가 입력 장당 $0.0045).
         # seed 인자가 없다 (재생성은 그냥 다시 부른다)
-        return MAX_IMAGES, {"image_size": "auto_1K", "output_format": "jpeg", "num_images": 1}
+        # 12-25 fal 문서 확인: 입력은 10장까지 (넘으면 마지막 10장만 — 주 사진이 빠진다). auto_1.5K 는 비율에 따라
+        # 1536² 를 넘어(3:4 = 1344×1792) $0.135 구간이 되므로 1K 유지. 프롬프트 최적화(enhance_prompt_mode)는
+        # standard · fast 뿐, 끌 수 없다 — 품질 우선이라 기본(standard) 그대로
+        return 10, {"image_size": "auto_1K", "output_format": "jpeg", "num_images": 1}
     if "flash" in model:
         return MAX_IMAGES, {"num_inference_steps": GEN_STEPS}
     return MAX_IMAGES, {}

@@ -235,6 +235,7 @@ class AnalyzeResponse(BaseModel):
     photo_type: str | None = None
     wear_level: str | None = None
     text_level: str | None = None
+    touches_edge: bool = Field(default=False, description="팔 물건이 사진 끝에 닿음 — 잘렸는지 판매자에게 묻는다 (12-25)")
 
 
 # ===== 여러 각도 업로드 (10-01) =====

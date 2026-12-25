@@ -1,6 +1,6 @@
 ---
 name: wrap-up
-description: Carret 에서 코드 변경을 마무리하는 절차 — tester·reviewer 병렬 실행, 지적 반영, 보안 리뷰, 전체 테스트, README·study 갱신, 커밋과 PR. "마무리해줘", "정리해서 PR", "커밋까지" 같은 요청에 쓴다.
+description: Carret 에서 코드 변경을 마무리하는 절차 — tester·reviewer 병렬 실행, 지적 반영, 보안 리뷰, 전체 테스트, 처음 쓰는 사람 눈 점검(first-timer), README·study 갱신, 커밋과 PR. "마무리해줘", "정리해서 PR", "커밋까지" 같은 요청에 쓴다.
 ---
 
 # wrap-up
@@ -24,6 +24,9 @@ description: Carret 에서 코드 변경을 마무리하는 절차 — tester·r
 cd backend && python -m pytest test/software/unit -o addopts="" -q   # 요약 줄이 보이게
 npx --yes markdownlint-cli2 Readme.md Readme.ko.md study/*.md
 ```
+
+**first-timer** 서브에이전트 (12-25 사용자: 커밋 · 마무리 때 한 번씩): 위 반영이 끝난 최종 화면으로 한 번 돌린다.
+화면은 `scripts/ui_check` 로 찍게 한다 (AI 호출을 가짜 응답으로 가로채 무료). 나온 것은 심한 순서 그대로 보고하고, 고칠지는 사용자가 정한다.
 
 실패가 있으면 커밋하지 않고 출력과 함께 보고한다. (`git commit` 은 PreToolUse 훅이 유닛 테스트를 다시 돌려 실패 시 막는다.)
 

@@ -9,6 +9,7 @@ from app.services.ai import detector
 from app.services import style_refs
 from app.services.ai.generator import _generate_ai
 from app.services.persistence import storage
+from app.util import img_util
 
 from app.services.pipeline import progress
 from app.services.pipeline.state import State, _result_name
@@ -101,6 +102,26 @@ MIN_ROLE_SKETCH = " Image {k} is a line drawing that only shows the framing."
 # 사람이 정해 준 인풋일 때만 (fixed_inputs, 10-12) — 다른 각도 사진을 버리지 않고 번호를 붙인다
 MIN_ROLE_VIEWS = " Images 2-{n} show the same item from other angles."
 MIN_ROLE_VIEW = " Image 2 shows the same item from another angle."
+# Seedream 용 최소 프롬프트 (12-25) — BytePlus 프롬프트 안내: 사진마다 무엇을 참고할지, 무엇이 그대로여야 하는지 적는다.
+# MIN_PROMPT 의 "standing upright, front view" 는 비스듬한 · 눕힌 선 그림과 부딪혀, 선 그림이 있으면 선 그림 구도를 따르게 한다
+SEEDREAM_PROMPT = ("Image 1 is the item.{roles} Photograph the item from image 1 exactly as it is, {pose}. "
+                   "Keep its shape, parts, colors, logos and text unchanged. {background}")
+SEEDREAM_ROLE_SKETCH = " Image {k} is a line drawing; use only its camera angle, placement and framing."
+SEEDREAM_POSE_SKETCH = "in the camera angle, placement and framing of image {k}"
+SEEDREAM_POSE = "standing upright, front view, centered"
+
+
+def min_prompt(model: str, views: int, sketch: bool, background: str) -> str:
+    """최소 프롬프트 — 입력 순서는 주 사진 · 다른 각도(views 장) · 선 그림. 모델마다 문장이 다르다 (12-25)."""
+    roles = MIN_ROLE_VIEWS.format(n=1 + views) if views > 1 else MIN_ROLE_VIEW if views else ""
+    k = 2 + views
+    if "seedream" in model:
+        return SEEDREAM_PROMPT.format(roles=roles + (SEEDREAM_ROLE_SKETCH.format(k=k) if sketch else ""),
+                                      pose=SEEDREAM_POSE_SKETCH.format(k=k) if sketch else SEEDREAM_POSE,
+                                      background=background)
+    return MIN_PROMPT.format(sketch=roles + (MIN_ROLE_SKETCH.format(k=k) if sketch else ""), background=background)
+
+
 # 세트 프롬프트 (10-09) — 좌표 없이 종류 · 개수 · 대략 배치만 JSON 으로 (setjson 실험: 설명서 2 · 피규어 3 그대로).
 # 물건 이름 대신 분석의 what 을 종류로 쓰고, 본체(main)는 "main piece" — 이름을 쓰면 흔한 모양으로 끌려간다
 ARRANGE_NOTE = " Seller's request for the arrangement: {arrange}."
@@ -172,6 +193,15 @@ REF_LAYOUT_NOTE = (
     "of the item. Do not add any object, text or logo that is not in the photos.")
 
 
+def _trim(photo: bytes) -> bytes:
+    """화면 캡처의 검은 여백을 뺀 생성 입력 — 물건이 크게 들어가게 (12-25). 실패하면 원본 그대로."""
+    try:
+        return img_util.trim_bars(photo)
+    except Exception as e:
+        logger.warning(f"[generate] 여백 자르기 실패 — 원본 그대로: {e}")
+        return photo
+
+
 def generate(s: State) -> dict:
     """생성은 한 번만 — 검사에 떨어져도 다시 만들지 않는다 (12-23 사용자). 다시 만들지는 판매자가 버튼으로."""
     progress.publish(s.get("job_id"), "generating")
@@ -227,10 +257,9 @@ def generate(s: State) -> dict:
         ref = ref if s.get("ref_sketch") else None   # "line drawing" 이라 부르니 선 그림만 (원본 정답 사진 금지)
         # 최소: 메인 사진 + 선 그림만. 사람이 정해 준 인풋이면 그 사진 그대로 (생성기가 메인 · 다른 각도 · 선 그림 순으로 넣는다)
         extras = extras if s.get("fixed_inputs") else []
-        views = (MIN_ROLE_VIEWS.format(n=1 + len(extras)) if len(extras) > 1 else MIN_ROLE_VIEW if extras else "")
         preset = {**preset, "no_negative": True,
-                  "prompt": MIN_PROMPT.format(sketch=views + (MIN_ROLE_SKETCH.format(k=2 + len(extras)) if ref else ""),
-                                             background=preset.get("background") or DEFAULT_BACKGROUND)
+                  "prompt": min_prompt(settings.fal_model, len(extras), bool(ref),
+                                       preset.get("background") or DEFAULT_BACKGROUND)
                   # 정답 구도 = 선 그림 + 문장 (사용자 고정 규칙) · 뺄 물건 (10-09 리뷰)
                   + (f" Layout: {s['ref_layout']}" if ref and s.get("ref_layout") else "")
                   + leave_out(kept_lo)}
@@ -248,8 +277,8 @@ def generate(s: State) -> dict:
         preset = {**preset, "prompt": template.format(roles=roles, layout=s["ref_layout"], keep=s.get("ref_keep") or "")}
     if s.get("arrange"):
         preset = {**preset, "prompt": _with_arrange(preset["prompt"], s["arrange"])}
-    kw = {**({"style_ref": ref[1]} if ref else {}), **({"extra_views": extras} if extras else {})}
-    gen = _generate_ai(s["original"], preset, **kw)
+    kw = {**({"style_ref": ref[1]} if ref else {}), **({"extra_views": [_trim(b) for b in extras]} if extras else {})}
+    gen = _generate_ai(_trim(s["original"]), preset, **kw)
     result_name = _result_name(s)
     # 먼저 보여 준다 (10-12) — 검사 전이라 화면이 "검사 중" 배지를 단다. 메모리에만 (progress.py)
     progress.publish(s.get("job_id"), "checking", attempt=1, preview=gen)

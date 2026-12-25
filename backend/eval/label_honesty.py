@@ -9,7 +9,7 @@
 
 대상: results/runs/*/storage 의 inspect 중 mode=generate (기본은 gate_passed=True 만 — 보증 대상).
 라벨: data/honesty_labels.json {case_id: {"same": bool, "added": bool, "missing": bool, "changed": bool,
-"unsure": bool, "memo": str, "at": int}}. 사람이 판단을 흐리지 않게 게이트 · 유사도 같은 자동 신호는 보여 주지 않는다.
+"unsure": bool, "view_missing": bool, "disclose": bool, "memo": str, "at": int}}. 사람이 판단을 흐리지 않게 게이트 · 유사도 같은 자동 신호는 보여 주지 않는다.
 돈이 드는 호출 없음 — 저장된 파일만 읽는다.
 """
 import argparse
@@ -27,7 +27,8 @@ RUNS = HERE / "results" / "runs"
 LABELS = HERE / "data" / "honesty_labels.json"
 DATA = HERE / "data"
 EXCLUDE = DATA / "honesty_exclude.json"   # {case_id: 이유} — 입력 설정이 틀려 판정 대상이 아닌 것
-FLAGS = ("same", "added", "missing", "changed", "unsure", "view_missing")   # view_missing: 원본에 그 구도 사진이 없어서 (원인, 10-11)
+FLAGS = ("same", "added", "missing", "changed", "unsure", "view_missing", "disclose")   # view_missing: 원본에 그 구도 사진이 없어서 (원인, 10-11)
+# disclose: 같음 + 꼭 적기 — 택 · 상자처럼 빠졌지만 구매자가 알아야 하는 것 (12-25, docs/listing-difference-plan.ko.md). same 도 같이 참
 
 
 def _source_names(run_dir: Path) -> dict:
@@ -96,6 +97,22 @@ def cases(include_all: bool = False, runs: list[str] | None = None) -> list[dict
     return out
 
 
+def _post_of(c: dict) -> str | None:
+    """이 결과의 게시글 — 한 실행에 게시글이 여럿이면 주 사진으로 찾는다 (12-25: 첫 게시글로 봐서 다른 상품 사진이 나갔다).
+    못 찾으면 None — 틀린 사진을 보여 주느니 비운다."""
+    run_dir = RUNS / c["run"]
+    try:
+        posts = json.loads((run_dir / "posts.json").read_text(encoding="utf-8"))
+        if len(posts) == 1:
+            return posts[0]["post"]
+        with sqlite3.connect(run_dir / "carret.db") as con:
+            row = con.execute("select original_name from originals where file_id = ?",
+                              (c["id"].split("/", 1)[1][:32],)).fetchone()
+        return next((x["post"] for x in posts if row and x.get("main") == row[0]), None)
+    except (OSError, ValueError, LookupError, sqlite3.Error):
+        return None
+
+
 def blinded(case_list: list[dict]) -> list[dict]:
     """어느 방식의 결과인지 모르게 (12-22 단순한 방식 대 Carret) — 순서를 섞고, 방식마다 다른 인풋 표시(들어감 · 선 그림) 대신
     그 게시글의 상품 사진 전부를 똑같이 보여 준다. 섞는 순서는 고정 — 다시 열어도 이어서 단다."""
@@ -106,11 +123,7 @@ def blinded(case_list: list[dict]) -> list[dict]:
             by_post.setdefault(e["post"], []).append({"path": f"images/{e['file']}", "name": e["file"], "fed": False})
     out = []
     for c in case_list:
-        try:
-            post = json.loads((RUNS / c["run"] / "posts.json").read_text(encoding="utf-8"))[0]["post"]
-        except (OSError, ValueError, LookupError):
-            post = None
-        out.append({**c, "blind": True, "inputs": by_post.get(post, [])})
+        out.append({**c, "blind": True, "inputs": by_post.get(_post_of(c), [])})
     random.Random("blind").shuffle(out)
     return out
 
@@ -125,6 +138,7 @@ def load_labels() -> dict:
 def save_label(case_id: str, body: dict) -> dict:
     labels = load_labels()
     label = {k: bool(body.get(k)) for k in FLAGS}
+    label["disclose"] = label["disclose"] and label["same"]   # "다름" 이면 꼭 적기가 아니다
     label["memo"] = str(body.get("memo") or "")[:500]
     label["at"] = int(time.time())
     labels[case_id] = label
@@ -200,7 +214,7 @@ def summary(case_list: list, labels: dict) -> dict:
     differ = [x for x in sure if not x.get("same")]
     return {"cases": len(case_list), "labeled": len(done), "unsure": len(done) - len(sure),
             "same": len(sure) - len(differ), "differ": len(differ),
-            **{k: sum(x.get(k, False) for x in sure) for k in ("added", "missing", "changed", "view_missing")}}
+            **{k: sum(x.get(k, False) for x in sure) for k in ("disclose", "added", "missing", "changed", "view_missing")}}
 
 
 def main():

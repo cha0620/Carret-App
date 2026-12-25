@@ -51,6 +51,7 @@ CREATE TABLE labels (
     sample_id INTEGER REFERENCES samples(id),
     key TEXT PRIMARY KEY,      -- honesty_labels.json 의 키 그대로
     same INTEGER, added INTEGER, missing INTEGER, changed INTEGER, unsure INTEGER,
+    view_missing INTEGER, disclose INTEGER,   -- 옛 라벨엔 없어 NULL
     memo TEXT, labeled_at INTEGER
 );
 CREATE TABLE files (
@@ -136,8 +137,8 @@ def _fill(c: sqlite3.Connection) -> None:
         run, _, stem = key.partition("/")
         sid = c.execute("SELECT id FROM samples WHERE run_id=? AND file_id=?",
                         (run, stem.rsplit("_studio_white", 1)[0])).fetchone()
-        c.execute("INSERT INTO labels VALUES (?,?,?,?,?,?,?,?,?)",
-                  (sid[0] if sid else None, key, *(v.get(k) for k in ("same", "added", "missing", "changed", "unsure")),
+        c.execute("INSERT INTO labels VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                  (sid[0] if sid else None, key, *(v.get(k) for k in ("same", "added", "missing", "changed", "unsure", "view_missing", "disclose")),
                    v.get("memo"), v.get("at")))
     for root in ROOTS:
         for p in sorted(root.rglob("*")):

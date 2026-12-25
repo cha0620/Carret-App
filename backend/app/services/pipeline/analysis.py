@@ -29,12 +29,13 @@ def _analysis_name(file_id: str) -> str:
 
 def _overlay_components(file_id: str, a: dict | None) -> dict | None:
     """분석의 objects 는 저장된 게시글 구성품 목록이 있으면 늘 그걸로 (10-09 리뷰: 한 곳만 진실).
-    두 호출이 동시에 저장해도 읽을 때 맞추니 순서 경합이 없다."""
+    두 호출이 동시에 저장해도 읽을 때 맞추니 순서 경합이 없다.
+    base_objects: 기준 사진 한 장만 본 원래 목록 — 사진 끝에 닿았는지는 이걸로 본다 (12-25 리뷰)."""
     if not a or a.get("detect_failed"):
         return a
     comps = load_components(file_id)
     if isinstance(comps, dict) and isinstance(comps.get("objects"), list):
-        return {**a, "objects": comps["objects"], "contents_hidden": comps.get("contents_hidden", False)}
+        return {**a, "objects": comps["objects"], "base_objects": a.get("objects"), "contents_hidden": comps.get("contents_hidden", False)}
     return a
 
 

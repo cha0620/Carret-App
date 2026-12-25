@@ -20,7 +20,7 @@ false listing. Carret uses generative AI but **enforces honesty with structure, 
 | **Approach** | Four layers of honesty — ① photo check before generating ② controlled inputs ③ checks after generating (one shot, no automatic retry) ④ human confirmation and honest labels |
 | **Choice** | The seller picks **[Tidy with AI]** (generation) or **[Background only]** (original item pixels kept) |
 | **Stack** | FastAPI · LangGraph · fal.ai (FLUX.2 edit) · Gemini (VLM) · DINOv2 · OpenCV · SQLite/S3 · Langfuse · Vanilla JS |
-| **Quality** | 914 unit tests (no external calls, CI on every PR) + an eval suite that calls the real APIs |
+| **Quality** | 933 unit tests (no external calls, CI on every PR) + an eval suite that calls the real APIs |
 
 ---
 
